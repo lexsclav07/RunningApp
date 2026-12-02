@@ -62,7 +62,10 @@
           "frequentUpdates": true
         }
       ],
-      "expo-maps"
+      "expo-maps",
+      "expo-image",
+      "expo-status-bar",
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true,
