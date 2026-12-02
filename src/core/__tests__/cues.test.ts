@@ -66,6 +66,7 @@ function snap(
     runSec: o.runSec ?? 100,
     movingSec: o.runSec ?? 100,
     wallSec: o.runSec ?? 100,
+    autoPaused: false,
     distance: 300,
     paceSecPerKm: 300,
     avgPaceSecPerKm: 300,

@@ -145,6 +145,7 @@ export class RunController {
         primary: 'baseline',
         checkpointInterval: settings.checkpointInterval === 'auto' ? null : settings.checkpointInterval,
         source,
+        autoPause: settings.autoPause,
       };
       if (opts.mode === 'route') {
         if (!opts.routeId) throw new Error('Choose a route first.');
@@ -298,7 +299,8 @@ export class RunController {
   }
 
   private async sessionConfig(db: SqlDb, p: PersistedRunConfig): Promise<{ config: SessionConfig; routeName: string }> {
-    if (p.mode === 'record' || !p.routeId) return { config: { mode: 'record' }, routeName: 'New route' };
+    const autoPause = p.autoPause ?? false;
+    if (p.mode === 'record' || !p.routeId) return { config: { mode: 'record', autoPause }, routeName: 'New route' };
     const route = await getRoute(db, p.routeId);
     const reference = p.referenceRunId ? await getRunProfile(db, p.referenceRunId) : null;
     if (!route || !reference) throw new Error('The route or its reference run is missing.');
@@ -312,6 +314,7 @@ export class RunController {
         route: { geometry: route.geometry, climbs: route.climbs },
         reference,
         climbBests: climbBests(profiles, route.climbs),
+        autoPause,
         targetFinishSec: p.targetFinishSec,
         primary: p.primary,
         checkpointInterval: p.checkpointInterval ?? autoCheckpointInterval(route.geometry.length),

@@ -21,6 +21,7 @@
  * - Engine state depends on the events only. `tick` merely moves the clock at which derived values are
  *   read (run time, GPS age, 'lost', pace staleness), so replaying a log reproduces the run exactly.
  */
+import { AutoPause } from './auto-pause';
 import { ClimbTracker } from './climbs';
 import { advantageAt, statusOf } from './comparison';
 import { DistanceAccumulator } from './distance';
@@ -116,6 +117,8 @@ const reading = (advantage: number): ComparisonReading => ({ advantage, status: 
 export class RunSession {
   private readonly mode: 'record' | 'route';
   private readonly clock = new RunClock();
+  /** Stop detection when auto-pause is on; its spans are left out of run time like manual pauses. */
+  private readonly autoPause: AutoPause | null;
   private readonly route: RouteRun | null;
   private primary: PrimaryComparison;
   /** Session clock, epoch ms: the latest event or tick time (the finish time once finished). */
@@ -137,6 +140,7 @@ export class RunSession {
 
   constructor(config: SessionConfig) {
     this.mode = config.mode;
+    this.autoPause = config.autoPause ? new AutoPause() : null;
     this.route = config.mode === 'route' ? createRouteRun(config) : null;
     this.primary = this.route?.ghost && config.primary !== 'baseline' ? 'ghost' : 'baseline';
   }
@@ -158,12 +162,14 @@ export class RunSession {
       return;
     }
     if (!this.clock.apply(e)) return;
+    if (e.type === 'pause') this.autoPause?.interrupt(e.t);
     if (e.type === 'resume') {
       this.distance.reset();
       this.pace.reset();
       this.route?.matcher.resetMotion();
     } else if (e.type === 'finish') {
       this.nowMs = this.clock.endedAt;
+      this.autoPause?.interrupt(this.clock.endedAt as number);
     }
   }
 
@@ -183,7 +189,8 @@ export class RunSession {
     const now = this.nowMs;
     const phase = this.clock.phase;
     const startedAt = this.clock.startedAt;
-    const runSec = now === null ? 0 : this.clock.runSecAt(now);
+    const runSec = now === null ? 0 : this.runSecAt(now);
+    const autoPaused = phase === 'running' && (this.autoPause?.paused ?? false);
     const fixAgeSec = now === null || this.lastFixMs === null ? null : Math.max(0, now - this.lastFixMs) / 1000;
     const gpsLost = fixAgeSec === null || fixAgeSec > LOST_AFTER_SEC;
     const quality: GpsQuality = gpsLost ? 'none' : this.quality;
@@ -194,8 +201,9 @@ export class RunSession {
       runSec,
       movingSec: this.movingSec,
       wallSec: now === null || startedAt === null ? 0 : Math.max(0, now - startedAt) / 1000,
+      autoPaused,
       distance: this.distance.total,
-      paceSecPerKm: phase === 'running' ? this.pace.current(runSec) : null,
+      paceSecPerKm: phase === 'running' && !autoPaused ? this.pace.current(runSec) : null,
       avgPaceSecPerKm: avgPace(runSec, this.distance.total),
       gps: { quality, accuracy: gpsLost ? null : this.accuracy, lastFixAgeSec: fixAgeSec },
       route: this.route ? this.routeSnapshot(this.route, now, quality, fixAgeSec) : null,
@@ -207,7 +215,7 @@ export class RunSession {
     const startedAt = this.clock.startedAt;
     if (startedAt === null) throw new Error('RunSession.summary: the run has not started');
     const endedAt = this.clock.endedAt ?? Math.max(startedAt, this.nowMs ?? startedAt);
-    const runSec = this.clock.runSecAt(endedAt);
+    const runSec = this.runSecAt(endedAt);
     const g = this.gps;
     const r = this.route;
     return {
@@ -219,6 +227,7 @@ export class RunSession {
       distance: this.distance.total,
       avgPaceSecPerKm: avgPace(runSec, this.distance.total),
       pauses: this.clock.pauses(endedAt),
+      ...(this.autoPause ? { autoPausedSec: this.autoPause.pausedMsAt(endedAt) / 1000 } : {}),
       gps: {
         fixes: g.fixes,
         accepted: g.accepted,
@@ -281,8 +290,17 @@ export class RunSession {
     if (this.clock.isActive(fix.t)) this.onActiveFix(fix);
   }
 
+  /** Run time (s) at epoch ms `t`: wall time minus manual pauses minus auto-paused stops. */
+  private runSecAt(t: number): number {
+    const base = this.clock.runSecAt(t);
+    if (!this.autoPause) return base;
+    const end = this.clock.endedAt;
+    return Math.max(0, base - this.autoPause.pausedMsAt(end === null ? t : Math.min(t, end)) / 1000);
+  }
+
   private onActiveFix(fix: GpsFix): void {
-    const runSec = this.clock.runSecAt(fix.t);
+    this.autoPause?.observe(fix.t, fix.speed);
+    const runSec = this.runSecAt(fix.t);
     const total = this.distance.add(fix).total;
     this.pace.push(runSec, total);
     if (this.lastActiveRunSec !== null && runSec > this.lastActiveRunSec && this.isMoving(fix, runSec)) {

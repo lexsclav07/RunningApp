@@ -31,7 +31,7 @@ The layers depend on each other in this order only: `src/core` ← `src/data` �
   - A run is an ordered **event log** (`SessionEvent`: start/pause/resume/finish/fix). `RunSession.replay(config, events)` reproduces a run exactly. That replay is how crash recovery works, how a recording becomes a route (`buildRouteFromRecording`), and how any run is measured against a route (`computeRunProfile`).
   - `RouteMatcher` (`matcher.ts`, algorithm in its header) turns fixes into monotonic route progress. A search window along the route is what keeps loops and out-and-backs on the correct leg.
   - A `TimeProfile` maps route progress (m) to run time (s). Advantage = `timeAt(profile, progress) − runSec`, positive = ahead. The ghost is `scaleProfile(reference, target)`.
-  - Units: fix timestamps are epoch **ms**; every duration is **seconds**. `runSec` excludes manual pauses and is used for all comparisons. The finish time is the route-end crossing, not the moment Finish was tapped.
+  - Units: fix timestamps are epoch **ms**; every duration is **seconds**. `runSec` excludes manual pauses and, when the run has `autoPause` on (`auto-pause.ts`), detected stops; it is used for all comparisons and never goes backwards. The finish time is the route-end crossing, not the moment Finish was tapped.
   - `sim/` holds the deterministic GPS simulator used by tests and by the app's sample data.
 - **`src/data`: SQLite.** It works through the `SqlDb` interface: expo-sqlite in the app (`expo-db.ts`), `node:sqlite` in tests (`testing/node-sqlite.ts`). Migrations are keyed to `PRAGMA user_version` in `schema.ts`; append new ones, never edit shipped ones.
   - Runs store raw fixes and markers. Summaries are derived data.

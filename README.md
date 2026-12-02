@@ -17,11 +17,12 @@ Everything works offline and stays on the phone. There is no account, server or 
 | Spoken cues and haptics | Implemented; spoken cues with the screen locked **need on-device confirmation** |
 | Lock Screen Live Activity and Dynamic Island | Implemented with `expo-widgets`; **only visible on a real iPhone** |
 | Hill segment bests (best time per climb, "Best on this hill" cue) | Implemented and tested on simulated runs |
+| Auto-pause at stops (optional, off by default) | Implemented and tested on simulated stops; **check at a real traffic light** |
 | After-run map coloured by ahead/behind (Apple Maps) | Implemented; map tiles need a connection; **check on device** |
 | GPX and JSON backup export | Implemented |
 | Apple Watch, Android | Out of scope for v1 (the engine has no UI dependencies, so they can be added later) |
 
-Automated checks: `npm test` (324 tests, including the brief's acceptance criteria 1–16), `npm run typecheck`, `npm run lint`, and `npx expo export --platform ios`, which compiles the iOS bundle.
+Automated checks: `npm test` (335 tests, including the brief's acceptance criteria 1–16), `npm run typecheck`, `npm run lint`, and `npx expo export --platform ios`, which compiles the iOS bundle.
 
 ## Put it on your iPhone without a Mac
 

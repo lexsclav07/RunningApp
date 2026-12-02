@@ -15,6 +15,7 @@ import {
   getRun,
   getRunEvents,
   listRuns,
+  saveSettings,
   type SqlDb,
 } from '@/data';
 import { openNodeDb } from '@/data/testing/node-sqlite';
@@ -196,6 +197,22 @@ describe('RunController', () => {
     }
     expect(best).not.toBeNull();
     expect(best!).toBeGreaterThan(30);
+  });
+
+  it('auto-pause from Settings leaves a stop out of the run and survives recovery', async () => {
+    await saveSettings(db, { autoPause: true });
+    const fixes = simulateRun(ROUTE, { speed: () => 3, startMs: T0 + 500, seed: 6, stops: [{ atSec: 120, durationSec: 60 }] }).fixes;
+    const a = new RunController(deps());
+    await a.startRun({ mode: 'record', source: 'gps' });
+    await feed(a, fixes.slice(0, 150)); // into the stop
+    expect(a.getSnapshot().snapshot?.autoPaused).toBe(true);
+    const b = new RunController(deps()); // crash and recover mid-stop
+    expect(await b.recover()).toBe(true);
+    expect(b.getSnapshot().snapshot?.runSec).toBeCloseTo(a.getSnapshot().snapshot!.runSec, 6);
+    await feed(b, fixes.slice(150));
+    const { runId, summary } = await b.finish();
+    expect(summary.autoPausedSec).toBeGreaterThan(50);
+    expect((await getRun(db, runId))?.config.autoPause).toBe(true);
   });
 
   it('refuses to start a second run', async () => {

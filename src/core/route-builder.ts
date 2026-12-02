@@ -27,8 +27,9 @@ export function computeRunProfile(
   climbs: Climb[],
   reference: TimeProfile,
   events: readonly SessionEvent[],
+  opts: { autoPause?: boolean } = {},
 ): RunSummary {
-  return RunSession.replay({ mode: 'route', route: { geometry, climbs }, reference }, events).summary();
+  return RunSession.replay({ mode: 'route', route: { geometry, climbs }, reference, autoPause: opts.autoPause }, events).summary();
 }
 
 /**
@@ -40,7 +41,11 @@ export function computeRunProfile(
  *    the run relative to itself. The profile does not depend on the reference, so both passes agree.
  * Throws a RangeError when the recording covers less than MIN_ROUTE_LENGTH.
  */
-export function buildRouteFromRecording(events: readonly SessionEvent[]): {
+export function buildRouteFromRecording(
+  events: readonly SessionEvent[],
+  /** Replay with the recording's auto-pause setting so the route's times match what the runner saw. */
+  opts: { autoPause?: boolean } = {},
+): {
   geometry: RouteGeometry;
   climbs: Climb[];
   profile: TimeProfile;
@@ -54,11 +59,11 @@ export function buildRouteFromRecording(events: readonly SessionEvent[]): {
   }
   const climbs = detectClimbs(geometry.points);
   const placeholder: TimeProfile = { d: [0, geometry.length], t: [0, geometry.length / PLACEHOLDER_SPEED] };
-  const own = computeRunProfile(geometry, climbs, placeholder, events).route;
+  const own = computeRunProfile(geometry, climbs, placeholder, events, opts).route;
   if (!own) throw new Error('buildRouteFromRecording: route replay produced no route summary');
   // A recording ends at its own route end, so the replay completes; if the matcher stopped just short,
   // makeProfile extrapolates the last ≤ 30 m (or throws IncompleteProfileError).
   const profile = own.completed ? own.profile : makeProfile(own.profile.d, own.profile.t, geometry.length);
-  const summary = computeRunProfile(geometry, climbs, profile, events);
+  const summary = computeRunProfile(geometry, climbs, profile, events, opts);
   return { geometry, climbs, profile, summary };
 }

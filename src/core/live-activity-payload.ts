@@ -32,7 +32,7 @@ export function toLiveActivityPayload(s: LiveSnapshot, routeName: string): LiveA
   return {
     routeName,
     startedAtMs,
-    pausedAtMs: s.phase === 'running' ? null : startedAtMs + Math.round(s.runSec * 1000),
+    pausedAtMs: s.phase === 'running' && !s.autoPaused ? null : startedAtMs + Math.round(s.runSec * 1000),
     runSec: s.runSec,
     paceText: formatPace(s.paceSecPerKm),
     deltaText: primary === null ? '' : adv === null ? '—' : formatDelta(adv),

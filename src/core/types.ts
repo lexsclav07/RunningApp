@@ -60,6 +60,7 @@ export interface SessionConfig {
   route?: { geometry: RouteGeometry; climbs: Climb[] };
   reference?: TimeProfile;            // required when mode = 'route'
   climbBests?: (number | null)[];     // fastest earlier time per route climb (aligned with route.climbs)
+  autoPause?: boolean;                // leave detected stops out of run time (default off)
   targetFinishSec?: number | null;    // ghost target; null/undefined = no ghost
   primary?: PrimaryComparison;        // default: 'ghost' if target else 'baseline'
   checkpointInterval?: number;        // default checkpointInterval(route length)
@@ -69,6 +70,8 @@ export interface LiveSnapshot {
   mode: 'record' | 'route';
   startedAt: number | null;           // epoch ms
   runSec: number; movingSec: number; wallSec: number;
+  /** The clock is auto-paused at a stop (only with SessionConfig.autoPause). */
+  autoPaused: boolean;
   distance: number;                   // filtered GPS distance actually run, m
   paceSecPerKm: number | null;        // smoothed current pace; null when stopped/unknown
   avgPaceSecPerKm: number | null;
@@ -94,6 +97,8 @@ export interface RunSummary {
   runSec: number; movingSec: number; wallSec: number;
   distance: number; avgPaceSecPerKm: number | null;
   pauses: { start: number; end: number }[];
+  /** Run time left out by auto-pause, s (absent in summaries saved before v1.1). */
+  autoPausedSec?: number;
   gps: { fixes: number; accepted: number; meanAccuracy: number | null; poorFraction: number; gaps: number; longestGapSec: number };
   elevation: { gain: number; loss: number } | null;
   route: null | {

@@ -75,6 +75,13 @@ export default function SettingsScreen() {
         />
       </ListSection>
 
+      <ListSection
+        header="Run Clock"
+        footer="Auto-pause stops the clock about 2 seconds after you stand still (traffic lights, crossings) and restarts it when you move. Walking never pauses it. Runs recorded with auto-pause leave stops out, so compare them with runs recorded the same way."
+      >
+        <ListRow title="Auto-Pause" accessory={toggle('autoPause', 'Auto-pause at stops')} />
+      </ListSection>
+
       <ListSection header="Pacing">
         <View style={styles.inset}>
           <SegmentedControl<PrimaryComparison>

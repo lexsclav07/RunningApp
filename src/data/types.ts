@@ -45,6 +45,8 @@ export interface PersistedRunConfig {
   primary: PrimaryComparison;
   checkpointInterval: number | null;
   source: RunSource;
+  /** Stops left out of run time (absent on runs recorded before auto-pause existed = off). */
+  autoPause?: boolean;
 }
 
 export type RunStatus = 'active' | 'completed';
@@ -76,6 +78,7 @@ export interface Settings {
   liveActivity: boolean;
   defaultPrimary: PrimaryComparison;
   checkpointInterval: 'auto' | 100 | 250 | 500 | 1000;
+  autoPause: boolean;
 }
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
@@ -89,6 +92,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   liveActivity: true,
   defaultPrimary: 'ghost',
   checkpointInterval: 'auto',
+  autoPause: false,
 });
 
 export interface BackupV1 {

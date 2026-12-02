@@ -69,7 +69,12 @@ export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord |
         <ListRow title="Distance" value={formatDistance(s.distance)} numericValue />
         <ListRow title="Average Pace" value={`${formatPace(s.avgPaceSecPerKm)} /km`} numericValue />
         <ListRow title="Moving Time" value={formatClock(s.movingSec)} numericValue />
-        {s.wallSec - s.runSec > 1 ? <ListRow title="Paused" value={formatClock(s.wallSec - s.runSec)} numericValue /> : null}
+        {s.wallSec - s.runSec - (s.autoPausedSec ?? 0) > 1 ? (
+          <ListRow title="Paused" value={formatClock(s.wallSec - s.runSec - (s.autoPausedSec ?? 0))} numericValue />
+        ) : null}
+        {(s.autoPausedSec ?? 0) > 1 ? (
+          <ListRow title="Auto-Paused" subtitle="Stops left out of your time" value={formatClock(s.autoPausedSec ?? 0)} numericValue />
+        ) : null}
         {s.elevation ? <ListRow title="Elevation Gain" value={`${Math.round(s.elevation.gain)} m`} numericValue /> : null}
         <ListRow
           title="GPS"

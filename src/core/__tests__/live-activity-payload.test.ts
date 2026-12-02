@@ -15,6 +15,7 @@ function snap(o: Partial<LiveSnapshot> & { ghostAdv?: number | null; baselineAdv
     runSec: 600,
     movingSec: 590,
     wallSec: 660, // 60 s paused so far
+    autoPaused: false,
     distance: 1830,
     paceSecPerKm: 307,
     avgPaceSecPerKm: 328,

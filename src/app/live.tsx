@@ -114,6 +114,7 @@ function LiveRunBody() {
               {run.routeName}
             </Text>
             {s.phase === 'paused' ? <Badge label="Paused" tone="warning" /> : null}
+            {s.autoPaused ? <Badge label="Auto-paused" tone="warning" /> : null}
             {run.mode === 'record' ? <Badge label="Recording route" tone="accent" /> : null}
           </View>
           <StatusChips

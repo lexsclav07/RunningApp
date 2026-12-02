@@ -20,6 +20,7 @@ export * from './climbs';
 export * from './map-segments';
 export * from './matcher';
 export * from './run-clock';
+export * from './auto-pause';
 export * from './session';
 export * from './route-builder';
 export * from './cues';

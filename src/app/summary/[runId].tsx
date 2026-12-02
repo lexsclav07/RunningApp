@@ -31,7 +31,7 @@ export default function Summary() {
       setBusy(true);
       try {
         const created = await mutate(async (db) => {
-          const built = buildRouteFromRecording(await getRunEvents(db, run.id));
+          const built = buildRouteFromRecording(await getRunEvents(db, run.id), { autoPause: run.config.autoPause });
           return createRouteFromRun(db, {
             name: name.trim() || fallbackName,
             runId: run.id,

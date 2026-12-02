@@ -11,7 +11,9 @@ export type CueKind =
   | 'gpsLost'
   | 'targetAtRisk'
   | 'routeComplete'
-  | 'climbBest';
+  | 'climbBest'
+  | 'autoPaused'
+  | 'autoResumed';
 export type CueHaptic = 'success' | 'warning' | 'light' | 'none';
 export interface Cue { kind: CueKind; text: string; haptic: CueHaptic }
 export interface CueOptions {
@@ -59,6 +61,7 @@ export class CueEngine {
   private gpsLostAnnounced = false;
   private lastRiskCueSec: number | null = null;
   private lastClimbIndex: number | null = null;
+  private autoPaused = false;
   private completeAnnounced = false;
 
   constructor(opts: CueOptions = {}) {
@@ -77,6 +80,7 @@ export class CueEngine {
     }
     if (s.phase !== 'running') return cues;
 
+    this.autoPause(s, cues);
     this.gps(s, cues);
     if (!r) return cues;
     this.routeComplete(s, cues);
@@ -87,6 +91,17 @@ export class CueEngine {
     this.climbDone(s, cues);
     this.hill(s, cues);
     return cues;
+  }
+
+  /** "Paused." / "Resumed." when auto-pause stops and restarts the clock. */
+  private autoPause(s: LiveSnapshot, cues: Cue[]): void {
+    if (s.autoPaused === this.autoPaused) return;
+    this.autoPaused = s.autoPaused;
+    cues.push(
+      s.autoPaused
+        ? { kind: 'autoPaused', text: 'Paused.', haptic: 'light' }
+        : { kind: 'autoResumed', text: 'Resumed.', haptic: 'light' },
+    );
   }
 
   private gps(s: LiveSnapshot, cues: Cue[]): void {
