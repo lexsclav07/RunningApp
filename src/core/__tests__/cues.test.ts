@@ -31,7 +31,7 @@ function snap(
     reliable?: boolean;
     lastSplit?: SplitResult | null;
     progress?: number;
-    climb?: { distanceTo: number; climb: Climb } | null;
+    climb?: { distanceTo: number; climb: Climb; bestSec?: number | null } | null;
     required?: RequiredPace | null;
     finishedSec?: number | null;
     quality?: LiveSnapshot['gps']['quality'];
@@ -56,7 +56,8 @@ function snap(
     lastSplit: o.lastSplit ?? null,
     required: o.required ?? null,
     projectedFinishSec: null,
-    upcomingClimb: o.climb ?? null,
+    upcomingClimb: o.climb ? { bestSec: null, ...o.climb } : null,
+    lastClimb: null,
   };
   return {
     phase: o.phase ?? 'running',

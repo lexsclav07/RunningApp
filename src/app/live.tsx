@@ -5,6 +5,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
   formatClock,
+  formatDelta,
   formatDistance,
   formatPace,
   type LiveSnapshot,
@@ -20,6 +21,7 @@ import { useRun } from '@/state/use-run';
 import { Badge, Icon, Text, fonts, numeric, palettes, space, useTheme } from '@/ui';
 
 const dark = palettes.dark;
+const HILL_RESULT_SEC = 20;
 
 /** Why the live comparison can't be trusted right now, in plain words (null when it can). */
 function unreliableReason(s: LiveSnapshot): string | null {
@@ -89,6 +91,8 @@ export default function LiveRun() {
         ? { value: formatPace(required.secPerKm), tone: 'label' as const }
         : { value: required.status === 'missed' ? 'MISSED' : 'AT RISK', tone: 'warning' as const };
   const climb = r?.upcomingClimb && r.upcomingClimb.distanceTo <= 250 ? r.upcomingClimb : null;
+  // a climb's result stays up for 20 s of run time after its top
+  const hillResult = r?.lastClimb && s.runSec - r.lastClimb.topSec <= HILL_RESULT_SEC ? r.lastClimb : null;
 
   return (
     <View style={[styles.flex, { backgroundColor: dark.background }]}>
@@ -181,11 +185,33 @@ export default function LiveRun() {
         </View>
 
         <View style={styles.notice}>
-          {climb ? (
-            <View style={[styles.pill, { backgroundColor: dark.fill }]} accessible accessibilityLabel={`Hill ahead in ${formatDistance(climb.distanceTo)}`}>
+          {hillResult ? (
+            <View
+              style={[styles.pill, { backgroundColor: dark.fill }]}
+              accessible
+              accessibilityLabel={
+                hillResult.isBest
+                  ? `Best on this hill, ${formatClock(hillResult.sec)}`
+                  : `Hill in ${formatClock(hillResult.sec)}${hillResult.bestSec !== null ? `, best ${formatClock(hillResult.bestSec)}` : ''}`
+              }
+            >
+              <Icon name={hillResult.isBest ? 'star.fill' : 'mountain.2.fill'} size={13} color={hillResult.isBest ? dark.accent : dark.secondaryLabel} />
+              <Text forceDark variant="footnote" weight="700" style={[numeric, { color: hillResult.isBest ? dark.accent : dark.label }]}>
+                {hillResult.isBest
+                  ? `BEST ON THIS HILL · ${formatClock(hillResult.sec)} · ${formatDelta((hillResult.bestSec ?? hillResult.sec) - hillResult.sec)}`
+                  : `HILL ${formatClock(hillResult.sec)}${hillResult.bestSec !== null ? ` · BEST ${formatClock(hillResult.bestSec)}` : ''}`}
+              </Text>
+            </View>
+          ) : climb ? (
+            <View
+              style={[styles.pill, { backgroundColor: dark.fill }]}
+              accessible
+              accessibilityLabel={`Hill ahead in ${formatDistance(climb.distanceTo)}${climb.bestSec !== null ? `, your best ${formatClock(climb.bestSec)}` : ''}`}
+            >
               <Icon name="mountain.2.fill" size={13} color={dark.warning} />
               <Text forceDark variant="footnote" weight="700" style={[numeric, { color: dark.warning }]}>
                 HILL AHEAD · {formatDistance(climb.distanceTo)} · {Math.round(climb.climb.gain)} m
+                {climb.bestSec !== null ? ` · BEST ${formatClock(climb.bestSec)}` : ''}
               </Text>
             </View>
           ) : r?.ghost && r.projectedFinishSec !== null ? (

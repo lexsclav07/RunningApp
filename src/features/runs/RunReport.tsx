@@ -87,6 +87,30 @@ export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord |
         </ListSection>
       ) : null}
 
+      {r?.climbs && r.climbs.length > 0 && route ? (
+        <ListSection header="Hills" footer="Time from the bottom to the top of each climb, against your best before this run.">
+          {r.climbs.map((c) => {
+            const hill = route.climbs[c.index];
+            return (
+              <ListRow
+                key={c.index}
+                icon={c.isBest ? 'star.fill' : 'mountain.2'}
+                iconColor={c.isBest ? colors.accent : colors.secondaryLabel}
+                title={`Hill ${c.index + 1}`}
+                subtitle={[
+                  hill ? `${Math.round(hill.endD - hill.startD)} m · ${Math.round(hill.gain)} m up` : null,
+                  c.isBest ? 'Best on this hill' : c.bestSec !== null ? `Best ${formatClock(c.bestSec)}` : 'First time',
+                ]
+                  .filter(Boolean)
+                  .join(' · ')}
+                value={formatClock(c.sec)}
+                numericValue
+              />
+            );
+          })}
+        </ListSection>
+      ) : null}
+
       {r && r.splits.length > 0 ? (
         <ListSection header="Splits" footer="Split, target split, and overall time ahead (+) or behind (−) at each checkpoint.">
           <View style={styles.split}>

@@ -35,6 +35,7 @@ function snap(o: Partial<LiveSnapshot> & { ghostAdv?: number | null; baselineAdv
       required: null,
       projectedFinishSec: null,
       upcomingClimb: null,
+      lastClimb: null,
     },
     ...rest,
   };

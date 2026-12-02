@@ -21,6 +21,7 @@
  * - Engine state depends on the events only. `tick` merely moves the clock at which derived values are
  *   read (run time, GPS age, 'lost', pace staleness), so replaying a log reproduces the run exactly.
  */
+import { ClimbTracker } from './climbs';
 import { advantageAt, statusOf } from './comparison';
 import { DistanceAccumulator } from './distance';
 import { assessElevation, gainLoss, smoothElevation, upcomingClimb, usableAltitude } from './elevation';
@@ -33,6 +34,7 @@ import { RunClock } from './run-clock';
 import { buildCheckpoints, checkpointInterval, SplitTracker } from './splits';
 import type {
   Climb,
+  ClimbResult,
   ComparisonReading,
   GpsFix,
   GpsQuality,
@@ -84,6 +86,7 @@ interface RouteRun {
   readonly matcher: RouteMatcher;
   readonly splits: SplitTracker;
   readonly perf: PerformanceTracker;
+  readonly climbTracker: ClimbTracker;
   match: MatchResult;
   /** Whether the matcher has been given a fix (it never reports 'lost' before one). */
   sawFix: boolean;
@@ -98,6 +101,7 @@ interface RouteRun {
   required: RequiredPace | null;
   projected: number | null;
   lastSplit: SplitResult | null;
+  lastClimb: ClimbResult | null;
   finishedSec: number | null;
   profileD: number[];
   profileT: number[];
@@ -230,6 +234,7 @@ export class RunSession {
         profile:
           r.finishedSec !== null ? makeProfile(r.profileD, r.profileT, r.length) : partialProfile(r.profileD, r.profileT),
         splits: r.splits.results(),
+        climbs: r.climbTracker.results(),
         baselineFinalAdvantage: r.baseline?.advantage ?? null,
         ghostFinalAdvantage: r.ghostReading?.advantage ?? null,
         baselineSeries: downsample(r.baselineSeries),
@@ -313,6 +318,7 @@ export class RunSession {
     r.recent.push({ progress, runSec });
     while (r.recent.length > 2 && r.recent[1].runSec <= runSec - FINISH_SPEED_WINDOW_SEC) r.recent.shift();
     this.recordSplits(r, r.splits.update(prev.progress, prev.runSec, progress, runSec));
+    this.recordClimbs(r, r.climbTracker.update(prev.progress, prev.runSec, progress, runSec));
     r.perf.push(runSec, progress);
     r.profileD.push(progress);
     r.profileT.push(runSec);
@@ -349,6 +355,7 @@ export class RunSession {
     // time to cover the remaining metres at that speed, s
     const finishedSec = runSec + clamp((r.length - progress) / Math.max(v, FINISH_MIN_SPEED), 0, FINISH_MAX_EXTRAPOLATION_SEC);
     this.recordSplits(r, r.splits.update(progress, runSec, r.length, finishedSec));
+    this.recordClimbs(r, r.climbTracker.update(progress, runSec, r.length, finishedSec));
     r.profileD.push(r.length);
     r.profileT.push(finishedSec);
     r.finishedSec = finishedSec;
@@ -358,6 +365,10 @@ export class RunSession {
 
   private recordSplits(r: RouteRun, crossed: SplitResult[]): void {
     if (crossed.length > 0) r.lastSplit = crossed[crossed.length - 1];
+  }
+
+  private recordClimbs(r: RouteRun, done: ClimbResult[]): void {
+    if (done.length > 0) r.lastClimb = done[done.length - 1];
   }
 
   private routeSnapshot(
@@ -398,7 +409,12 @@ export class RunSession {
       lastSplit: r.lastSplit && { ...r.lastSplit },
       required: r.required && { ...r.required },
       projectedFinishSec: r.projected,
-      upcomingClimb: climb && { distanceTo: climb.distanceTo, climb: { ...climb.climb } },
+      upcomingClimb: climb && {
+        distanceTo: climb.distanceTo,
+        climb: { ...climb.climb },
+        bestSec: r.climbTracker.bestFor(r.climbs.indexOf(climb.climb)),
+      },
+      lastClimb: r.lastClimb && { ...r.lastClimb },
     };
   }
 
@@ -439,6 +455,7 @@ function createRouteRun(config: SessionConfig): RouteRun {
     matcher,
     splits: new SplitTracker(buildCheckpoints(length, target, reference, interval)),
     perf: new PerformanceTracker(target),
+    climbTracker: new ClimbTracker(route.climbs, config.climbBests ?? []),
     match: matcher.current(),
     sawFix: false,
     prevFixRunSec: null,
@@ -449,6 +466,7 @@ function createRouteRun(config: SessionConfig): RouteRun {
     required: null,
     projected: null,
     lastSplit: null,
+    lastClimb: null,
     finishedSec: null,
     profileD: [],
     profileT: [],

@@ -1,11 +1,11 @@
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
-import { formatClock, formatDelta, formatDistance, routeStats } from '@/core';
+import { climbTimes, formatClock, formatDelta, formatDistance, routeStats } from '@/core';
 import { FinishTimeChart } from '@/features/charts/Charts';
 import { useRoute, useRuns } from '@/state/data-store';
 import { Button, ListRow, ListSection, Screen, Text, fonts, numeric, radius, space, useTheme } from '@/ui';
-import { formatDayTime } from '@/ui/dates';
+import { formatDay, formatDayTime } from '@/ui/dates';
 
 function Tile({ label, value, detail }: { label: string; value: string; detail?: string }) {
   const { colors } = useTheme();
@@ -40,6 +40,19 @@ export default function RouteHistory() {
   );
   const change = stats.changeFromBaselineSec;
 
+  // per hill: best time (and when), and the latest time, over every run that reached its top
+  const hills = route.climbs.map((c, i) => {
+    let best: { sec: number; at: number } | null = null;
+    let latest: number | null = null;
+    for (const run of [...runs].sort((a, b) => a.startedAt - b.startedAt)) {
+      const t = run.summary?.route ? climbTimes(run.summary.route.profile, [c])[0] : null;
+      if (t === null || !(t > 0)) continue;
+      latest = t;
+      if (!best || t < best.sec) best = { sec: t, at: run.startedAt };
+    }
+    return { i, c, best, latest };
+  });
+
   return (
     <Screen>
       <Stack.Screen options={{ title: route.name, headerLargeTitleEnabled: false }} />
@@ -59,6 +72,27 @@ export default function RouteHistory() {
           <View style={styles.chart}>
             <FinishTimeChart series={stats.series} baselineSec={stats.baselineSec} bestRunId={stats.best?.runId ?? null} />
           </View>
+        </ListSection>
+      ) : null}
+
+      {hills.length > 0 ? (
+        <ListSection header="Hill Bests" footer="Fastest time from the bottom to the top of each climb. During a run you'll hear when you beat one.">
+          {hills.map(({ i, c, best, latest }) => (
+            <ListRow
+              key={i}
+              icon="mountain.2"
+              title={`Hill ${i + 1}`}
+              subtitle={[
+                `${formatDistance(c.endD - c.startD)} · ${Math.round(c.gain)} m up · ${Math.round(c.avgGrade * 100)}%`,
+                best ? `set ${formatDay(best.at)}` : null,
+                latest !== null && best && latest !== best.sec ? `latest ${formatClock(latest)}` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+              value={best ? formatClock(best.sec) : '—'}
+              numericValue
+            />
+          ))}
         </ListSection>
       ) : null}
 

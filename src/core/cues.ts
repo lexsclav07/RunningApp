@@ -10,7 +10,8 @@ export type CueKind =
   | 'backOnRoute'
   | 'gpsLost'
   | 'targetAtRisk'
-  | 'routeComplete';
+  | 'routeComplete'
+  | 'climbBest';
 export type CueHaptic = 'success' | 'warning' | 'light' | 'none';
 export interface Cue { kind: CueKind; text: string; haptic: CueHaptic }
 export interface CueOptions {
@@ -57,6 +58,7 @@ export class CueEngine {
   private gpsSeen = false;
   private gpsLostAnnounced = false;
   private lastRiskCueSec: number | null = null;
+  private lastClimbIndex: number | null = null;
   private completeAnnounced = false;
 
   constructor(opts: CueOptions = {}) {
@@ -82,6 +84,7 @@ export class CueEngine {
     const checkpointFired = this.checkpoint(s, cues);
     this.status(s, checkpointFired, cues);
     this.atRisk(s, cues);
+    this.climbDone(s, cues);
     this.hill(s, cues);
     return cues;
   }
@@ -160,7 +163,22 @@ export class CueEngine {
     this.announcedClimbs.add(up.climb.startD);
     const gain = Math.round(up.climb.gain);
     const over = Math.round(up.climb.endD - up.climb.startD);
-    cues.push({ kind: 'hillAhead', text: `Hill ahead. ${gain} metre climb over ${over} metres.`, haptic: 'light' });
+    const best = up.bestSec != null ? ` Best ${spokenDuration(up.bestSec)}.` : '';
+    cues.push({ kind: 'hillAhead', text: `Hill ahead. ${gain} metre climb over ${over} metres.${best}`, haptic: 'light' });
+  }
+
+  /** "Best on this hill" when a climb beats its previous best; quiet otherwise. */
+  private climbDone(s: LiveSnapshot, cues: Cue[]): void {
+    const c = s.route?.lastClimb;
+    if (!c || c.index === this.lastClimbIndex) return;
+    this.lastClimbIndex = c.index;
+    if (!this.hills || !c.isBest || c.bestSec === null) return;
+    const faster = Math.max(1, Math.round(c.bestSec - c.sec));
+    cues.push({
+      kind: 'climbBest',
+      text: `Best on this hill. ${spokenDuration(c.sec)}, ${faster} second${faster === 1 ? '' : 's'} faster.`,
+      haptic: 'success',
+    });
   }
 }
 

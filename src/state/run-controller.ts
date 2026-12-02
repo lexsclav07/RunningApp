@@ -4,6 +4,7 @@ import {
   barScale,
   primaryReading,
   checkpointInterval as autoCheckpointInterval,
+  climbBests,
   resolveTargetFinish,
   toLiveActivityPayload,
   type Cue,
@@ -24,6 +25,7 @@ import {
   getRoute,
   getRunProfile,
   getSettings,
+  listRuns,
   newId,
   type PersistedRunConfig,
   type RunSource,
@@ -300,12 +302,16 @@ export class RunController {
     const route = await getRoute(db, p.routeId);
     const reference = p.referenceRunId ? await getRunProfile(db, p.referenceRunId) : null;
     if (!route || !reference) throw new Error('The route or its reference run is missing.');
+    // fastest earlier time on each hill, from every completed run on this route
+    const history = await listRuns(db, { routeId: route.id, status: 'completed' });
+    const profiles = history.flatMap((r) => (r.summary?.route ? [r.summary.route.profile] : []));
     return {
       routeName: route.name,
       config: {
         mode: 'route',
         route: { geometry: route.geometry, climbs: route.climbs },
         reference,
+        climbBests: climbBests(profiles, route.climbs),
         targetFinishSec: p.targetFinishSec,
         primary: p.primary,
         checkpointInterval: p.checkpointInterval ?? autoCheckpointInterval(route.geometry.length),

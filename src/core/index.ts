@@ -16,6 +16,7 @@ export * from './projection';
 export * from './bar';
 export * from './track';
 export * from './elevation';
+export * from './climbs';
 export * from './matcher';
 export * from './run-clock';
 export * from './session';

@@ -184,6 +184,20 @@ describe('RunController', () => {
     expect(c.getSnapshot().status).toBe('idle');
   });
 
+  it('loads earlier hill times so the run knows your best on each climb', async () => {
+    const routeId = await seedRoute();
+    const c = new RunController(deps());
+    await c.startRun({ mode: 'route', routeId, source: 'gps' });
+    let best: number | null = null;
+    const fixes = secondRun();
+    for (let i = 0; i < fixes.length && best === null; i += 10) {
+      await feed(c, fixes.slice(i, i + 10));
+      best = c.getSnapshot().snapshot?.route?.upcomingClimb?.bestSec ?? null;
+    }
+    expect(best).not.toBeNull();
+    expect(best!).toBeGreaterThan(30);
+  });
+
   it('refuses to start a second run', async () => {
     const c = new RunController(deps());
     await c.startRun({ mode: 'record', source: 'gps' });

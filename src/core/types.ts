@@ -20,6 +20,20 @@ export interface RouteGeometry { points: RoutePoint[]; length: number; isLoop: b
 /** Run time (s) at route progress (m). d[0]=0, t[0]=0, d strictly increasing, t non-decreasing, last d = route length. */
 export interface TimeProfile { d: number[]; t: number[] }
 export interface Climb { startD: number; endD: number; gain: number; avgGrade: number; maxGrade: number }
+/** Time over one climb (from its start to its top) in a run, against the fastest previous time on it. */
+export interface ClimbResult {
+  /** Position in the route's climb list. */
+  index: number;
+  startD: number;
+  endD: number;
+  sec: number;
+  /** Run time (s) at the top of the climb. */
+  topSec: number;
+  /** Fastest earlier time on this climb; null on a first attempt. */
+  bestSec: number | null;
+  /** Beat the previous best (false on a first attempt). */
+  isBest: boolean;
+}
 export type MatchState = 'acquiring' | 'onRoute' | 'offRoute' | 'lost';
 export interface MatchResult { state: MatchState; progress: number; offset: number | null; atFinish: boolean }
 export type TargetSpec =
@@ -45,6 +59,7 @@ export interface SessionConfig {
   mode: 'record' | 'route';
   route?: { geometry: RouteGeometry; climbs: Climb[] };
   reference?: TimeProfile;            // required when mode = 'route'
+  climbBests?: (number | null)[];     // fastest earlier time per route climb (aligned with route.climbs)
   targetFinishSec?: number | null;    // ghost target; null/undefined = no ghost
   primary?: PrimaryComparison;        // default: 'ghost' if target else 'baseline'
   checkpointInterval?: number;        // default checkpointInterval(route length)
@@ -69,7 +84,9 @@ export interface LiveSnapshot {
     lastSplit: SplitResult | null;
     required: RequiredPace | null;    // only when a ghost target exists
     projectedFinishSec: number | null; // estimate
-    upcomingClimb: { distanceTo: number; climb: Climb } | null;
+    upcomingClimb: { distanceTo: number; climb: Climb; bestSec: number | null } | null;
+    /** The most recently completed climb in this run. */
+    lastClimb: ClimbResult | null;
   };
 }
 export interface RunSummary {
@@ -83,6 +100,7 @@ export interface RunSummary {
     completed: boolean; finishSec: number | null;
     profile: TimeProfile;                       // progress vs run time; usable as a future reference only if completed
     splits: SplitResult[];
+    climbs?: ClimbResult[];                     // climbs timed in this run (absent in summaries saved before v1.1)
     baselineFinalAdvantage: number | null; ghostFinalAdvantage: number | null;
     baselineSeries: { d: number; advantage: number }[];   // ≤ 200 points, for charts
     ghostSeries: { d: number; advantage: number }[];
