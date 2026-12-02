@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 import { formatClock, formatDelta, formatDistance, formatPace, type SplitResult } from '@/core';
 import type { RouteRecord, RunRecord } from '@/data';
 import { AdvantageChart } from '@/features/charts/Charts';
+import { RunMap } from '@/features/charts/RunMap';
 import { Badge, ListRow, ListSection, Text, fonts, numeric, space, useTheme } from '@/ui';
 import { formatDayTime } from '@/ui/dates';
 
@@ -78,6 +79,18 @@ export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord |
         />
         {r && r.offRouteSec > 0 ? <ListRow title="Off Route" value={formatClock(r.offRouteSec)} numericValue /> : null}
       </ListSection>
+
+      {r && route ? (
+        <ListSection header="Map" footer="Map tiles need an internet connection. The coloured line shows where you gained or lost time.">
+          <View style={styles.chart}>
+            <RunMap
+              points={route.geometry.points}
+              series={ghostSeries ?? r.baselineSeries}
+              kind={run.mode === 'record' ? null : ghostSeries ? 'ghost' : 'baseline'}
+            />
+          </View>
+        </ListSection>
+      ) : null}
 
       {r && r.baselineSeries.length > 1 && route ? (
         <ListSection header={ghostSeries ? 'Ahead / Behind Ghost' : 'Ahead / Behind Reference'}>

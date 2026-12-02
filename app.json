@@ -61,7 +61,8 @@
           "groupIdentifier": "group.com.lexsclav.ghostpace",
           "frequentUpdates": true
         }
-      ]
+      ],
+      "expo-maps"
     ],
     "experiments": {
       "typedRoutes": true,
