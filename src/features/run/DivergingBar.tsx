@@ -23,7 +23,7 @@ export interface DivergingBarProps {
  * the signed number and the end labels carry the meaning, so it reads without colour.
  */
 export function DivergingBar({ advantage, scale, kind, onPress, dimmed }: DivergingBarProps) {
-  const { colors } = useTheme(true);
+  const { colors } = useTheme();
   const reduceMotion = useReduceMotion();
   const geo = barGeometry(advantage, scale);
   const [anim] = useState(() => new Animated.Value(geo.fraction));
@@ -38,12 +38,12 @@ export function DivergingBar({ advantage, scale, kind, onPress, dimmed }: Diverg
     <View style={{ opacity: dimmed ? 0.45 : 1 }}>
       <View style={styles.head}>
         <View style={styles.kind}>
-          <Text forceDark color="secondaryLabel" style={metricLabel}>
+          <Text color="secondaryLabel" style={metricLabel}>
             {kind === 'ghost' ? 'vs Ghost' : 'vs Baseline'}
           </Text>
           {onPress ? <Icon name="arrow.left.arrow.right" size={11} color={colors.secondaryLabel} fallback="⇄" /> : null}
         </View>
-        <Text forceDark variant="headline" style={[numeric, { color: geo.side === 'none' ? colors.label : fillColor }]}>
+        <Text variant="headline" style={[numeric, { color: geo.side === 'none' ? colors.label : fillColor }]}>
           {advantage === null ? '—' : formatDelta(advantage)}
         </Text>
       </View>
@@ -67,13 +67,13 @@ export function DivergingBar({ advantage, scale, kind, onPress, dimmed }: Diverg
         <View testID="bar-zero" style={[styles.zero, { backgroundColor: colors.label }]} />
       </View>
       <View style={styles.scale}>
-        <Text forceDark variant="caption2" color="tertiaryLabel" weight="600">
+        <Text variant="caption2" color="tertiaryLabel" weight="600">
           BEHIND
         </Text>
-        <Text forceDark variant="caption2" color="tertiaryLabel" numeric>
+        <Text variant="caption2" color="tertiaryLabel" numeric>
           ±{scale < 60 ? `${scale} s` : `${scale / 60} min`}
         </Text>
-        <Text forceDark variant="caption2" color="tertiaryLabel" weight="600">
+        <Text variant="caption2" color="tertiaryLabel" weight="600">
           AHEAD
         </Text>
       </View>

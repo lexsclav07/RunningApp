@@ -7,12 +7,12 @@ import { Icon, Text, space, useTheme } from '@/ui';
 type Tone = 'ok' | 'neutral' | 'warning' | 'danger';
 
 function Chip({ icon, text, tone, a11y }: { icon: SymbolViewProps['name']; text: string; tone: Tone; a11y: string }) {
-  const { colors } = useTheme(true);
+  const { colors } = useTheme();
   const color = tone === 'ok' ? colors.accent : tone === 'warning' ? colors.warning : tone === 'danger' ? colors.danger : colors.secondaryLabel;
   return (
     <View style={[styles.chip, { backgroundColor: colors.fill }]} accessible accessibilityLabel={a11y}>
       <Icon name={icon} size={11} color={color} weight="semibold" />
-      <Text forceDark variant="caption2" weight="700" style={{ color, letterSpacing: 0.4 }}>
+      <Text variant="caption2" weight="700" style={{ color, letterSpacing: 0.4 }}>
         {text}
       </Text>
     </View>

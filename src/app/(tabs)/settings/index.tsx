@@ -109,6 +109,7 @@ export default function SettingsScreen() {
             ]}
           />
         </View>
+        <ListRow title="Dark Run Screen" subtitle="Off follows the appearance above" accessory={toggle('runScreenAlwaysDark', 'Always use a dark run screen')} />
         <ListRow title="Keep Screen Awake During Runs" accessory={toggle('keepAwake', 'Keep screen awake during runs')} />
         <ListRow title="Lock Screen Live Activity" accessory={toggle('liveActivity', 'Lock Screen Live Activity')} />
       </ListSection>

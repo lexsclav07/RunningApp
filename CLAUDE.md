@@ -46,7 +46,7 @@ The layers depend on each other in this order only: `src/core` ‚Üê `src/data` ‚Ü
 - **`src/widgets/RunActivity.tsx`: the Live Activity layout.** It's a `'widget'` function, so no runtime imports, hooks or outer variables are allowed. Everything it shows comes pre-formatted from `toLiveActivityPayload`.
 - **UI.**
   - `src/ui` holds the design tokens (`theme.ts`: iOS semantic colours, a mint accent, an orange "behind" colour, the iOS type scale) and shared components.
-  - The run screen (`src/app/live.tsx`) is always dark, using `useTheme(true)` / `forceDark`.
+  - The run screen (`src/app/live.tsx`) is dark by default: it wraps itself in `<ForceDark>` from the "Dark Run Screen" setting, and run components call plain `useTheme()` so they inherit it.
   - Changing numbers use `numeric` (tabular figures) and `fonts.rounded`.
   - Ahead/behind must never rely on colour alone: use the sign, the bar direction and words.
 

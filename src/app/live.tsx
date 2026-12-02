@@ -17,10 +17,10 @@ import { MetricCell } from '@/features/run/MetricCell';
 import { RunControls } from '@/features/run/RunControls';
 import { StatusChips } from '@/features/run/StatusChips';
 import { runController } from '@/state/controller-instance';
+import { useSettings } from '@/state/data-store';
 import { useRun } from '@/state/use-run';
-import { Badge, Icon, Text, fonts, numeric, palettes, space, useTheme } from '@/ui';
+import { Badge, ForceDark, Icon, Text, fonts, numeric, space, useTheme } from '@/ui';
 
-const dark = palettes.dark;
 const HILL_RESULT_SEC = 20;
 
 /** Why the live comparison can't be trusted right now, in plain words (null when it can). */
@@ -54,13 +54,23 @@ function confirmFinish(onFinish: () => void, onDiscard: () => void) {
   }
 }
 
+/** The run screen is dark by default (Settings › Dark Run Screen); otherwise it follows the system. */
 export default function LiveRun() {
+  const [settings] = useSettings();
+  return (
+    <ForceDark value={settings?.runScreenAlwaysDark ?? true}>
+      <LiveRunBody />
+    </ForceDark>
+  );
+}
+
+function LiveRunBody() {
   const run = useRun();
-  const { colors } = useTheme(true);
+  const { colors, dark } = useTheme();
   const s = run.snapshot;
 
   if (run.status !== 'active' || !s) {
-    return <View style={[styles.flex, { backgroundColor: dark.background }]} />;
+    return <View style={[styles.flex, { backgroundColor: colors.background }]} />;
   }
 
   const r = s.route;
@@ -95,16 +105,16 @@ export default function LiveRun() {
   const hillResult = r?.lastClimb && s.runSec - r.lastClimb.topSec <= HILL_RESULT_SEC ? r.lastClimb : null;
 
   return (
-    <View style={[styles.flex, { backgroundColor: dark.background }]}>
-      <StatusBar style="light" />
+    <View style={[styles.flex, { backgroundColor: colors.background }]}>
+      <StatusBar style={dark ? 'light' : 'dark'} />
       <SafeAreaView style={styles.flex} edges={['top', 'bottom']}>
         <View style={styles.top}>
           <View style={styles.title}>
-            <Text forceDark variant="headline" numberOfLines={1}>
+            <Text variant="headline" numberOfLines={1}>
               {run.routeName}
             </Text>
-            {s.phase === 'paused' ? <Badge forceDark label="Paused" tone="warning" /> : null}
-            {run.mode === 'record' ? <Badge forceDark label="Recording route" tone="accent" /> : null}
+            {s.phase === 'paused' ? <Badge label="Paused" tone="warning" /> : null}
+            {run.mode === 'record' ? <Badge label="Recording route" tone="accent" /> : null}
           </View>
           <StatusChips
             gps={s.gps.quality}
@@ -130,10 +140,10 @@ export default function LiveRun() {
           </View>
         ) : (
           <View style={styles.hero} accessible accessibilityLabel={`Run time ${formatClock(s.runSec)}`}>
-            <Text forceDark numberOfLines={1} adjustsFontSizeToFit style={[styles.clock, numeric, { color: colors.label }]}>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.clock, numeric, { color: colors.label }]}>
               {formatClock(s.runSec)}
             </Text>
-            <Text forceDark variant="subheadline" weight="700" color="accent" style={styles.recording}>
+            <Text variant="subheadline" weight="700" color="accent" style={styles.recording}>
               RECORDING NEW ROUTE
             </Text>
           </View>
@@ -154,7 +164,7 @@ export default function LiveRun() {
               <MetricCell label="Avg Pace" value={formatPace(s.avgPaceSecPerKm)} unit="/km" align="right" />
             )}
           </View>
-          <View style={[styles.rule, { backgroundColor: dark.separator }]} />
+          <View style={[styles.rule, { backgroundColor: colors.separator }]} />
           <View style={styles.row}>
             <MetricCell label={r ? 'Time' : 'Distance'} value={r ? formatClock(s.runSec) : formatDistance(s.distance)} />
             <MetricCell
@@ -165,7 +175,7 @@ export default function LiveRun() {
           </View>
           {r ? (
             <>
-              <View style={[styles.rule, { backgroundColor: dark.separator }]} />
+              <View style={[styles.rule, { backgroundColor: colors.separator }]} />
               <View style={styles.row}>
                 <MetricCell label="Remaining" value={formatDistance(r.remaining)} size="s" tone="secondary" />
                 {r.ghost ? (
@@ -187,7 +197,7 @@ export default function LiveRun() {
         <View style={styles.notice}>
           {hillResult ? (
             <View
-              style={[styles.pill, { backgroundColor: dark.fill }]}
+              style={[styles.pill, { backgroundColor: colors.fill }]}
               accessible
               accessibilityLabel={
                 hillResult.isBest
@@ -195,8 +205,8 @@ export default function LiveRun() {
                   : `Hill in ${formatClock(hillResult.sec)}${hillResult.bestSec !== null ? `, best ${formatClock(hillResult.bestSec)}` : ''}`
               }
             >
-              <Icon name={hillResult.isBest ? 'star.fill' : 'mountain.2.fill'} size={13} color={hillResult.isBest ? dark.accent : dark.secondaryLabel} />
-              <Text forceDark variant="footnote" weight="700" style={[numeric, { color: hillResult.isBest ? dark.accent : dark.label }]}>
+              <Icon name={hillResult.isBest ? 'star.fill' : 'mountain.2.fill'} size={13} color={hillResult.isBest ? colors.accent : colors.secondaryLabel} />
+              <Text variant="footnote" weight="700" style={[numeric, { color: hillResult.isBest ? colors.accent : colors.label }]}>
                 {hillResult.isBest
                   ? `BEST ON THIS HILL · ${formatClock(hillResult.sec)} · ${formatDelta((hillResult.bestSec ?? hillResult.sec) - hillResult.sec)}`
                   : `HILL ${formatClock(hillResult.sec)}${hillResult.bestSec !== null ? ` · BEST ${formatClock(hillResult.bestSec)}` : ''}`}
@@ -204,18 +214,18 @@ export default function LiveRun() {
             </View>
           ) : climb ? (
             <View
-              style={[styles.pill, { backgroundColor: dark.fill }]}
+              style={[styles.pill, { backgroundColor: colors.fill }]}
               accessible
               accessibilityLabel={`Hill ahead in ${formatDistance(climb.distanceTo)}${climb.bestSec !== null ? `, your best ${formatClock(climb.bestSec)}` : ''}`}
             >
-              <Icon name="mountain.2.fill" size={13} color={dark.warning} />
-              <Text forceDark variant="footnote" weight="700" style={[numeric, { color: dark.warning }]}>
+              <Icon name="mountain.2.fill" size={13} color={colors.warning} />
+              <Text variant="footnote" weight="700" style={[numeric, { color: colors.warning }]}>
                 HILL AHEAD · {formatDistance(climb.distanceTo)} · {Math.round(climb.climb.gain)} m
                 {climb.bestSec !== null ? ` · BEST ${formatClock(climb.bestSec)}` : ''}
               </Text>
             </View>
           ) : r?.ghost && r.projectedFinishSec !== null ? (
-            <Text forceDark variant="footnote" color="secondaryLabel" style={[numeric, { fontFamily: fonts.rounded }]}>
+            <Text variant="footnote" color="secondaryLabel" style={[numeric, { fontFamily: fonts.rounded }]}>
               Projected finish {formatClock(r.projectedFinishSec)} (estimate)
             </Text>
           ) : null}

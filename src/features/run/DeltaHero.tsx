@@ -20,7 +20,7 @@ export function DeltaHero({
   reliable: boolean;
   reason?: string | null;
 }) {
-  const { colors } = useTheme(true);
+  const { colors } = useTheme();
   const adv = reading?.advantage ?? null;
   const status = adv === null ? null : statusOf(adv);
   const color = status === 'ahead' ? colors.ahead : status === 'behind' ? colors.behind : colors.label;
@@ -33,7 +33,6 @@ export function DeltaHero({
       accessibilityHint={!reliable && reason ? reason : undefined}
     >
       <Text
-        forceDark
         numberOfLines={1}
         adjustsFontSizeToFit
         maxFontSizeMultiplier={1.15}
@@ -41,11 +40,11 @@ export function DeltaHero({
       >
         {adv === null ? '−−:−−' : formatDelta(adv)}
       </Text>
-      <Text forceDark variant="subheadline" weight="700" style={[styles.status, { color: adv === null ? colors.secondaryLabel : color }]}>
+      <Text variant="subheadline" weight="700" style={[styles.status, { color: adv === null ? colors.secondaryLabel : color }]}>
         {adv === null ? (reason ?? 'WAITING FOR ROUTE') : statusLine(adv, kind)}
       </Text>
       {adv !== null && !reliable && reason ? (
-        <Text forceDark variant="footnote" color="warning" style={styles.reason}>
+        <Text variant="footnote" color="warning" style={styles.reason}>
           {reason}
         </Text>
       ) : null}

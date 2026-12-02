@@ -14,7 +14,7 @@ function RoundButton({
   onPress: () => void;
   filled?: boolean;
 }) {
-  const { colors } = useTheme(true);
+  const { colors } = useTheme();
   return (
     <View style={styles.item}>
       <Pressable
@@ -29,7 +29,7 @@ function RoundButton({
       >
         <Icon name={icon} size={28} weight="bold" color={filled ? colors.onAccent : colors.label} />
       </Pressable>
-      <Text forceDark variant="caption" weight="600" color="secondaryLabel">
+      <Text variant="caption" weight="600" color="secondaryLabel">
         {label}
       </Text>
     </View>

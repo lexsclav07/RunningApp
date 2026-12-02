@@ -20,7 +20,7 @@ export function MetricCell({
   align?: 'left' | 'right';
   accessibilityLabel?: string;
 }) {
-  const { colors } = useTheme(true);
+  const { colors } = useTheme();
   const color =
     tone === 'accent' ? colors.accent : tone === 'warning' ? colors.warning : tone === 'secondary' ? colors.secondaryLabel : colors.label;
   const fontSize = size === 'l' ? 40 : size === 'm' ? 30 : 22;
@@ -30,12 +30,11 @@ export function MetricCell({
       accessible
       accessibilityLabel={accessibilityLabel ?? `${label} ${value}${unit ? ` ${unit}` : ''}`}
     >
-      <Text forceDark color="secondaryLabel" style={metricLabel} numberOfLines={1}>
+      <Text color="secondaryLabel" style={metricLabel} numberOfLines={1}>
         {label}
       </Text>
       <View style={styles.valueRow}>
         <Text
-          forceDark
           numberOfLines={1}
           adjustsFontSizeToFit
           maxFontSizeMultiplier={1.3}
@@ -44,7 +43,7 @@ export function MetricCell({
           {value}
         </Text>
         {unit ? (
-          <Text forceDark variant="footnote" color="secondaryLabel" weight="600" style={styles.unit}>
+          <Text variant="footnote" color="secondaryLabel" weight="600" style={styles.unit}>
             {unit}
           </Text>
         ) : null}
