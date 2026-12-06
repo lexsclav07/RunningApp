@@ -98,6 +98,12 @@ export default function SettingsScreen() {
       <ListSection header="Feedback" footer="Spoken cues reach you with the phone locked; iOS plays no haptics while the app is in the background.">
         <ListRow title="Haptics" accessory={toggle('haptics', 'Haptics')} />
         <ListRow title="Spoken Cues" accessory={toggle('audioCues', 'Spoken cues')} />
+      </ListSection>
+
+      <ListSection header="Announce" footer="Choose what you hear and feel during a run. Route complete, off route and GPS warnings are always given.">
+        <ListRow title="Split Times" subtitle="Checkpoints, and each kilometre of a new route" accessory={toggle('cueSplits', 'Announce split times')} />
+        <ListRow title="Ahead and Behind" subtitle="When you pass or drop behind" accessory={toggle('cueStatusChanges', 'Announce ahead and behind changes')} />
+        <ListRow title="Hills" subtitle="Climbs ahead and hill bests" accessory={toggle('cueHills', 'Announce hills')} />
         <ListRow
           title="Announce Changes Over"
           value={`${settings.cueThresholdSec} s`}

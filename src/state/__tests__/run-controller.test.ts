@@ -7,6 +7,7 @@ import { join } from 'node:path';
 
 import { RunSession, buildRouteFromRecording, makeRoute, simulateRun, toEvents, twoHills, type GpsFix } from '@/core';
 import {
+  DEFAULT_SETTINGS,
   appendEvents,
   completeRun,
   createActiveRun,
@@ -21,7 +22,7 @@ import {
 } from '@/data';
 import { openNodeDb } from '@/data/testing/node-sqlite';
 
-import { RunController, type RunControllerDeps } from '../run-controller';
+import { RunController, cueOptions, type RunControllerDeps } from '../run-controller';
 
 const T0 = 1_800_000_000_000;
 const ROUTE = makeRoute('loop', { length: 1500, elevation: twoHills(1500) });
@@ -250,6 +251,15 @@ describe('RunController', () => {
     await even.startRun({ mode: 'route', routeId, source: 'gps' });
     await feed(even, fixes.slice(0, 200));
     expect(ahead).toBeGreaterThan(even.getSnapshot().snapshot!.route!.ghost!.advantage + 1);
+  });
+
+  it('turns the Announce settings into cue options', () => {
+    expect(cueOptions(DEFAULT_SETTINGS)).toEqual({ thresholdSec: 5, cooldownSec: 30, checkpoints: true, statusChanges: true, hills: true });
+    expect(cueOptions({ ...DEFAULT_SETTINGS, cueSplits: false, cueStatusChanges: false, cueHills: false })).toMatchObject({
+      checkpoints: false,
+      statusChanges: false,
+      hills: false,
+    });
   });
 
   it('refuses to start a second run', async () => {

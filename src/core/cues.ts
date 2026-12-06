@@ -24,8 +24,10 @@ export interface CueOptions {
   cooldownSec?: number;
   /** Announce checkpoint splits (and, when recording a new route, each kilometre). */
   checkpoints?: boolean;
-  /** Announce upcoming climbs. */
+  /** Announce upcoming climbs and a best time on one. */
   hills?: boolean;
+  /** Announce crossing from behind to ahead (and back). */
+  statusChanges?: boolean;
 }
 
 /** Minimum run time (s) between checkpoint cues. */
@@ -52,6 +54,7 @@ export class CueEngine {
   private readonly cooldown: number;
   private readonly checkpoints: boolean;
   private readonly hills: boolean;
+  private readonly statusChanges: boolean;
 
   private lastSplitIndex: number | null = null;
   private lastCheckpointCueSec: number | null = null;
@@ -73,6 +76,7 @@ export class CueEngine {
     this.cooldown = opts.cooldownSec ?? 30;
     this.checkpoints = opts.checkpoints ?? true;
     this.hills = opts.hills ?? true;
+    this.statusChanges = opts.statusChanges ?? true;
   }
 
   evaluate(s: LiveSnapshot): Cue[] {
@@ -179,6 +183,10 @@ export class CueEngine {
       return;
     }
     if (!s.route?.reliable) return;
+    if (!this.statusChanges) {
+      this.side = side; // followed silently
+      return;
+    }
     if (this.lastStatusCueSec !== null && s.runSec - this.lastStatusCueSec < this.cooldown) return;
     this.side = side;
     this.lastStatusCueSec = s.runSec;

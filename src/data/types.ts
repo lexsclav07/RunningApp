@@ -81,6 +81,10 @@ export const NOTE_MAX_LENGTH = 500;
 export interface Settings {
   haptics: boolean;
   audioCues: boolean;
+  /** Which cues to give (spoken and haptic): checkpoint and kilometre splits, ahead/behind changes, hills. */
+  cueSplits: boolean;
+  cueStatusChanges: boolean;
+  cueHills: boolean;
   cueThresholdSec: number;
   cueCooldownSec: number;
   appearance: 'system' | 'dark' | 'light';
@@ -97,6 +101,9 @@ export interface Settings {
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   haptics: true,
   audioCues: true,
+  cueSplits: true,
+  cueStatusChanges: true,
+  cueHills: true,
   cueThresholdSec: 5,
   cueCooldownSec: 30,
   appearance: 'system',

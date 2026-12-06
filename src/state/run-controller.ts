@@ -8,6 +8,7 @@ import {
   resolveTargetFinish,
   toLiveActivityPayload,
   type Cue,
+  type CueOptions,
   type GpsFix,
   type LiveActivityPayload,
   type LiveSnapshot,
@@ -88,6 +89,17 @@ const IDLE: ControllerState = {
   barScale: 10,
   snapshot: null,
 };
+
+/** The cue engine's options from the Feedback settings. */
+export function cueOptions(settings: Settings): CueOptions {
+  return {
+    thresholdSec: settings.cueThresholdSec,
+    cooldownSec: settings.cueCooldownSec,
+    checkpoints: settings.cueSplits,
+    statusChanges: settings.cueStatusChanges,
+    hills: settings.cueHills,
+  };
+}
 
 /** Events are written at least this often (s) and whenever this many are pending. */
 const FLUSH_INTERVAL_SEC = 5;
@@ -342,7 +354,7 @@ export class RunController {
       persisted,
       routeName,
       settings,
-      cues: new CueEngine({ thresholdSec: settings.cueThresholdSec, cooldownSec: settings.cueCooldownSec }),
+      cues: new CueEngine(cueOptions(settings)),
       pending: [],
       lastFlushMs: now,
       lastFixT: -Infinity,

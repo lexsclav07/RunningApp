@@ -140,6 +140,15 @@ describe('CueEngine status changes', () => {
     expect(e.evaluate(snap({ runSec: 50, adv: -9, reliable: false }))).toEqual([]);
   });
 
+  it('can be turned off, leaving checkpoints and other cues', () => {
+    const e = new CueEngine({ statusChanges: false });
+    e.evaluate(snap({ runSec: 10, adv: 6 }));
+    expect(e.evaluate(snap({ runSec: 50, adv: -9 }))).toEqual([]);
+    expect(e.evaluate(snap({ runSec: 100, adv: 9 }))).toEqual([]);
+    expect(kinds(e.evaluate(snap({ runSec: 150, adv: 9, lastSplit: split(0, 250, 9) })))).toEqual(['checkpoint']);
+    expect(kinds(e.evaluate(snap({ runSec: 200, adv: 9, match: 'offRoute' })))).toEqual(['offRoute']);
+  });
+
   it('a checkpoint cue counts as the status announcement', () => {
     const e = new CueEngine();
     e.evaluate(snap({ runSec: 10, adv: 6 }));
