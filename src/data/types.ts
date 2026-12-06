@@ -67,7 +67,16 @@ export interface RunRecord {
   finishSec: number | null;
   distance: number | null;
   isSample: boolean;
+  /** How hard the run felt, 1 (easy) to 10 (all out); null = not rated. See EFFORT_MAX. */
+  effort: number | null;
+  /** The runner's own note about the run; null = none. */
+  note: string | null;
 }
+
+/** Effort is rated 1…EFFORT_MAX, as in Apple's Workout app. */
+export const EFFORT_MAX = 10;
+/** Longest note kept (characters). */
+export const NOTE_MAX_LENGTH = 500;
 
 export interface Settings {
   haptics: boolean;

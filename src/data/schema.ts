@@ -61,6 +61,11 @@ const MIGRATIONS: string[] = [
     value_json TEXT NOT NULL
   );
   `,
+  // 2: how a run felt (1–10 effort) and a free-text note
+  `
+  ALTER TABLE runs ADD COLUMN effort INTEGER;
+  ALTER TABLE runs ADD COLUMN note TEXT;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

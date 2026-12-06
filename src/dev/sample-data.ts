@@ -18,6 +18,7 @@ import {
   deleteRoute,
   deleteRun,
   newId,
+  updateRunNotes,
   type PersistedRunConfig,
   type RouteRecord,
   type SqlDb,
@@ -73,17 +74,19 @@ export async function seedSampleData(db: SqlDb, now = Date.now()): Promise<Route
     profileSummary: built.summary,
     isSample: true,
   });
-  const later: [daysAgo: number, base: number, seed: number][] = [
-    [28, 2.9, 102],
-    [21, 2.97, 103],
-    [13, 2.93, 104],
-    [6, 3.04, 105],
+  await updateRunNotes(db, recId, { effort: 5, note: 'First time round. Took the hills steady.' });
+  const later: [daysAgo: number, base: number, seed: number, effort: number, note: string | null][] = [
+    [28, 2.9, 102, 6, null],
+    [21, 2.97, 103, 7, 'Pushed the second hill.'],
+    [13, 2.93, 104, 5, 'Tired legs, windy.'],
+    [6, 3.04, 105, 8, null],
   ];
-  for (const [daysAgo, base, seed] of later) {
+  for (const [daysAgo, base, seed, effort, note] of later) {
     const events = toEvents(simulateRun(shape, { speed: hillRunner(base), startMs: now - daysAgo * DAY, seed }).fixes);
     const id = newId();
     await saveRun(db, id, events, { ...SAMPLE_CONFIG, mode: 'route', routeId: route.id, referenceRunId: recId });
     await completeRun(db, id, computeRunProfile(built.geometry, built.climbs, built.profile, events), route.id);
+    await updateRunNotes(db, id, { effort, note });
   }
   return route;
 }

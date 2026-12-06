@@ -2,6 +2,7 @@ import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { Alert, StyleSheet, View } from 'react-native';
 
 import { deleteRun, replaceBaseline, setReferenceRun } from '@/data';
+import { RunNotes } from '@/features/runs/RunNotes';
 import { RunReport } from '@/features/runs/RunReport';
 import { shareRunGpx } from '@/services/export';
 import { useMutation, useRoute, useRunRecord } from '@/state/data-store';
@@ -50,6 +51,7 @@ export default function RunDetail() {
     <Screen>
       {header}
       <RunReport run={run} route={route ?? null} />
+      <RunNotes key={run.id} run={run} />
       {route ? (
         <ListSection footer={completed ? undefined : 'Only a run that completed the whole route can be a reference.'}>
           {isReference ? (

@@ -4,6 +4,7 @@ import { Alert, StyleSheet, TextInput, View } from 'react-native';
 
 import { buildRouteFromRecording, formatClock, formatDistance } from '@/core';
 import { createRouteFromRun, deleteRun, getRunEvents, setReferenceRun } from '@/data';
+import { RunNotes } from '@/features/runs/RunNotes';
 import { RunReport } from '@/features/runs/RunReport';
 import { useMutation, useRoute, useRunRecord } from '@/state/data-store';
 import { selectRoute } from '@/state/selection';
@@ -94,6 +95,7 @@ export default function Summary() {
     <Screen>
       {header}
       <RunReport run={run} route={route ?? null} />
+      <RunNotes key={run.id} run={run} />
       {canBeReference ? (
         <ListSection footer="Future runs on this route will be compared with this run. Your original baseline is kept.">
           <View style={styles.inset}>

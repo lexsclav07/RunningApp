@@ -18,6 +18,8 @@ export function Screen({ children, footer }: { children: ReactNode; footer?: Rea
         style={styles.flex}
         contentContainerStyle={styles.content}
         keyboardDismissMode="interactive"
+        keyboardShouldPersistTaps="handled"
+        automaticallyAdjustKeyboardInsets
       >
         {children}
       </ScrollView>

@@ -3,6 +3,7 @@ import { StyleSheet, View } from 'react-native';
 
 import { climbTimes, formatClock, formatDelta, formatDistance, routeStats } from '@/core';
 import { FinishTimeChart } from '@/features/charts/Charts';
+import { effortShort } from '@/features/runs/effort';
 import { useRoute, useRuns } from '@/state/data-store';
 import { Button, ListRow, ListSection, Screen, Text, fonts, numeric, radius, space, useTheme } from '@/ui';
 import { formatDay, formatDayTime } from '@/ui/dates';
@@ -107,7 +108,13 @@ export default function RouteHistory() {
           <ListRow
             key={r.id}
             title={formatDayTime(r.startedAt)}
-            subtitle={[r.id === route.baselineRunId ? 'Baseline' : null, r.id === route.referenceRunId ? 'Reference' : null, r.source === 'simulated' ? 'Simulated' : null]
+            subtitle={[
+              r.id === route.baselineRunId ? 'Baseline' : null,
+              r.id === route.referenceRunId ? 'Reference' : null,
+              r.source === 'simulated' ? 'Simulated' : null,
+              effortShort(r.effort),
+              r.note ? 'Note' : null,
+            ]
               .filter(Boolean)
               .join(' · ') || undefined}
             value={r.finishSec !== null ? formatClock(r.finishSec) : 'DNF'}

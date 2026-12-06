@@ -31,8 +31,11 @@ import {
   listRuns,
   migrate,
   replaceBaseline,
+  NOTE_MAX_LENGTH,
+  SCHEMA_VERSION,
   saveSettings,
   setReferenceRun,
+  updateRunNotes,
   type PersistedRunConfig,
   type SqlDb,
 } from '..';
@@ -209,6 +212,53 @@ describe('settings, backup, migrations', () => {
     await migrate(db);
     await migrate(db);
     const v = await db.getFirstAsync<{ user_version: number }>('PRAGMA user_version');
-    expect(v?.user_version).toBe(1);
+    expect(v?.user_version).toBe(SCHEMA_VERSION);
+  });
+
+  it('a version 1 database upgrades in place: runs are kept, unrated and without notes', async () => {
+    await saveRecordedRoute(recording(10));
+    // turn the file back into a version 1 database (before effort and notes existed)
+    await db.execAsync('ALTER TABLE runs DROP COLUMN effort; ALTER TABLE runs DROP COLUMN note; PRAGMA user_version = 1');
+    await db.closeAsync();
+    db = await openNodeDb(path);
+    const run = await getRun(db, 'rec-1');
+    expect(run).toMatchObject({ id: 'rec-1', status: 'completed', effort: null, note: null });
+    await updateRunNotes(db, 'rec-1', { effort: 4 });
+    expect((await getRun(db, 'rec-1'))?.effort).toBe(4);
+  });
+});
+
+describe('effort and notes', () => {
+  it('are saved, changed field by field, and cleared', async () => {
+    await saveRecordedRoute(recording(11));
+    expect(await getRun(db, 'rec-1')).toMatchObject({ effort: null, note: null });
+    await updateRunNotes(db, 'rec-1', { effort: 7, note: '  Windy on the bridge.  ' });
+    expect(await getRun(db, 'rec-1')).toMatchObject({ effort: 7, note: 'Windy on the bridge.' });
+    await updateRunNotes(db, 'rec-1', { effort: 8.4 });
+    expect(await getRun(db, 'rec-1')).toMatchObject({ effort: 8, note: 'Windy on the bridge.' });
+    await updateRunNotes(db, 'rec-1', { note: '   ' });
+    expect(await getRun(db, 'rec-1')).toMatchObject({ effort: 8, note: null });
+    await updateRunNotes(db, 'rec-1', { effort: null, note: 'x'.repeat(NOTE_MAX_LENGTH + 50) });
+    const run = await getRun(db, 'rec-1');
+    expect(run?.effort).toBeNull();
+    expect(run?.note).toHaveLength(NOTE_MAX_LENGTH);
+    expect((await listRuns(db))[0].note).toHaveLength(NOTE_MAX_LENGTH);
+  });
+
+  it('effort must be 1–10', async () => {
+    await saveRecordedRoute(recording(12));
+    await expect(updateRunNotes(db, 'rec-1', { effort: 0 })).rejects.toThrow(RangeError);
+    await expect(updateRunNotes(db, 'rec-1', { effort: 11 })).rejects.toThrow(RangeError);
+    await expect(updateRunNotes(db, 'rec-1', { effort: Number.NaN })).rejects.toThrow(RangeError);
+    expect((await getRun(db, 'rec-1'))?.effort).toBeNull();
+  });
+
+  it('travel with a duplicated route and into the backup', async () => {
+    const { route } = await saveRecordedRoute(recording(13));
+    await updateRunNotes(db, 'rec-1', { effort: 3, note: 'Easy morning.' });
+    const copy = await duplicateRoute(db, route.id, 'Copy');
+    expect(await getRun(db, copy.baselineRunId)).toMatchObject({ effort: 3, note: 'Easy morning.' });
+    const backup = await exportBackup(db);
+    expect(backup.runs.find((r) => r.id === 'rec-1')).toMatchObject({ effort: 3, note: 'Easy morning.' });
   });
 });

@@ -1,7 +1,7 @@
 import type { GpsFix, RunSummary, SessionEvent } from '@/core';
 
 import type { SqlDb, SqlParam } from './sql';
-import type { PersistedRunConfig, RunRecord, RunStatus, RunSource } from './types';
+import { EFFORT_MAX, NOTE_MAX_LENGTH, type PersistedRunConfig, type RunRecord, type RunStatus, type RunSource } from './types';
 
 interface RunRow {
   id: string;
@@ -16,6 +16,8 @@ interface RunRow {
   finish_sec: number | null;
   distance_m: number | null;
   is_sample: number;
+  effort: number | null;
+  note: string | null;
 }
 
 interface FixRow {
@@ -38,6 +40,8 @@ interface MarkerRow {
 
 const RUN_COLUMNS =
   'id, route_id, mode, status, source, started_at, ended_at, config_json, summary_json, finish_sec, distance_m, is_sample';
+/** Columns read into a RunRecord (RUN_COLUMNS are the ones a new run is created with). */
+const RUN_SELECT = `${RUN_COLUMNS}, effort, note`;
 
 function toRecord(r: RunRow): RunRecord {
   return {
@@ -53,6 +57,8 @@ function toRecord(r: RunRow): RunRecord {
     finishSec: r.finish_sec,
     distance: r.distance_m,
     isSample: r.is_sample === 1,
+    effort: r.effort ?? null,
+    note: r.note ?? null,
   };
 }
 
@@ -113,7 +119,7 @@ export async function getRunEvents(db: SqlDb, runId: string): Promise<SessionEve
 /** The run left active by an interrupted session (crash, iOS termination), with its events. */
 export async function getActiveRun(db: SqlDb): Promise<{ run: RunRecord; events: SessionEvent[] } | null> {
   const row = await db.getFirstAsync<RunRow>(
-    `SELECT ${RUN_COLUMNS} FROM runs WHERE status = 'active' ORDER BY started_at DESC LIMIT 1`,
+    `SELECT ${RUN_SELECT} FROM runs WHERE status = 'active' ORDER BY started_at DESC LIMIT 1`,
   );
   if (!row) return null;
   return { run: toRecord(row), events: await getRunEvents(db, row.id) };
@@ -135,6 +141,22 @@ export async function updateRunSummary(db: SqlDb, runId: string, summary: RunSum
   );
 }
 
+/**
+ * Sets how a run felt and/or its note; a field left out is unchanged. Effort is rounded and must be
+ * 1…EFFORT_MAX (or null to clear); a note is trimmed, capped at NOTE_MAX_LENGTH, and empty means none.
+ */
+export async function updateRunNotes(db: SqlDb, runId: string, patch: { effort?: number | null; note?: string | null }): Promise<void> {
+  if (patch.effort !== undefined) {
+    const effort = patch.effort === null ? null : Math.round(patch.effort);
+    if (effort !== null && !(effort >= 1 && effort <= EFFORT_MAX)) throw new RangeError(`Effort must be 1–${EFFORT_MAX}`);
+    await db.runAsync('UPDATE runs SET effort = ? WHERE id = ?', [effort, runId]);
+  }
+  if (patch.note !== undefined) {
+    const note = patch.note?.trim().slice(0, NOTE_MAX_LENGTH) || null;
+    await db.runAsync('UPDATE runs SET note = ? WHERE id = ?', [note, runId]);
+  }
+}
+
 /** Deletes a run and everything recorded for it. */
 export async function deleteRun(db: SqlDb, runId: string): Promise<void> {
   await db.withTransactionAsync(async () => {
@@ -148,7 +170,7 @@ export async function deleteRun(db: SqlDb, runId: string): Promise<void> {
 export const discardRun = deleteRun;
 
 export async function getRun(db: SqlDb, id: string): Promise<RunRecord | null> {
-  const row = await db.getFirstAsync<RunRow>(`SELECT ${RUN_COLUMNS} FROM runs WHERE id = ?`, [id]);
+  const row = await db.getFirstAsync<RunRow>(`SELECT ${RUN_SELECT} FROM runs WHERE id = ?`, [id]);
   return row ? toRecord(row) : null;
 }
 
@@ -165,7 +187,7 @@ export async function listRuns(db: SqlDb, filter: { routeId?: string; status?: R
     params.push(filter.status);
   }
   const rows = await db.getAllAsync<RunRow>(
-    `SELECT ${RUN_COLUMNS} FROM runs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY started_at DESC`,
+    `SELECT ${RUN_SELECT} FROM runs ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY started_at DESC`,
     params,
   );
   return rows.map(toRecord);
@@ -174,8 +196,8 @@ export async function listRuns(db: SqlDb, filter: { routeId?: string; status?: R
 /** Copies a run (row, fixes, markers) under a new id and route. */
 export async function copyRun(db: SqlDb, runId: string, newRunId: string, routeId: string): Promise<void> {
   await db.runAsync(
-    `INSERT INTO runs (${RUN_COLUMNS}) SELECT ?, ?, mode, status, source, started_at, ended_at, config_json, summary_json,
-       finish_sec, distance_m, is_sample FROM runs WHERE id = ?`,
+    `INSERT INTO runs (${RUN_SELECT}) SELECT ?, ?, mode, status, source, started_at, ended_at, config_json, summary_json,
+       finish_sec, distance_m, is_sample, effort, note FROM runs WHERE id = ?`,
     [newRunId, routeId, runId],
   );
   await db.runAsync(
