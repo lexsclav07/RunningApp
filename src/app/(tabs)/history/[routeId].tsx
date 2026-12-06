@@ -5,27 +5,8 @@ import { climbTimes, formatClock, formatDelta, formatDistance, routeStats } from
 import { FinishTimeChart } from '@/features/charts/Charts';
 import { effortShort } from '@/features/runs/effort';
 import { useRoute, useRuns } from '@/state/data-store';
-import { Button, ListRow, ListSection, Screen, Text, fonts, numeric, radius, space, useTheme } from '@/ui';
+import { Button, ListRow, ListSection, Screen, Tile, TileGrid, space } from '@/ui';
 import { formatDay, formatDayTime } from '@/ui/dates';
-
-function Tile({ label, value, detail }: { label: string; value: string; detail?: string }) {
-  const { colors } = useTheme();
-  return (
-    <View style={[styles.tile, { backgroundColor: colors.surface }]} accessible accessibilityLabel={`${label} ${value}${detail ? `, ${detail}` : ''}`}>
-      <Text variant="footnote" color="secondaryLabel" weight="600">
-        {label}
-      </Text>
-      <Text style={[styles.tileValue, numeric, { color: colors.label }]} numberOfLines={1} adjustsFontSizeToFit>
-        {value}
-      </Text>
-      {detail ? (
-        <Text variant="caption" color="secondaryLabel" numberOfLines={1}>
-          {detail}
-        </Text>
-      ) : null}
-    </View>
-  );
-}
 
 const TREND = { improving: 'Improving', declining: 'Slowing', steady: 'Steady' } as const;
 
@@ -57,7 +38,7 @@ export default function RouteHistory() {
   return (
     <Screen>
       <Stack.Screen options={{ title: route.name, headerLargeTitleEnabled: false }} />
-      <View style={styles.grid}>
+      <TileGrid>
         <Tile label="Best" value={stats.best ? formatClock(stats.best.finishSec) : '—'} />
         <Tile label="Latest" value={stats.latest ? formatClock(stats.latest.finishSec) : '—'} />
         <Tile label="Average" value={stats.averageSec !== null ? formatClock(stats.averageSec) : '—'} />
@@ -66,7 +47,7 @@ export default function RouteHistory() {
           value={change !== null ? formatDelta(-change) : '—'}
           detail={change === null ? undefined : change < 0 ? 'faster than baseline' : change > 0 ? 'slower than baseline' : 'same as baseline'}
         />
-      </View>
+      </TileGrid>
 
       {stats.series.length > 0 ? (
         <ListSection header="Finish Times" footer={stats.series.length > 1 ? 'Faster runs plot higher. The dashed line is your original baseline.' : undefined}>
@@ -133,9 +114,6 @@ export default function RouteHistory() {
 }
 
 const styles = StyleSheet.create({
-  grid: { flexDirection: 'row', flexWrap: 'wrap', gap: space.m, marginHorizontal: space.l, marginBottom: space.xxl },
-  tile: { flexBasis: '47%', flexGrow: 1, borderRadius: radius.m, padding: space.l, gap: space.xxs, borderCurve: 'continuous' },
-  tileValue: { fontFamily: fonts.rounded, fontSize: 28, lineHeight: 34, fontWeight: '600' },
   chart: { padding: space.m },
   compare: { marginHorizontal: space.l },
 });

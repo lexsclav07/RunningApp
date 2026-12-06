@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
-import Svg, { Circle, Defs, Line, LinearGradient, Path, Stop, Text as SvgText } from 'react-native-svg';
+import Svg, { Circle, Defs, Line, LinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
 
-import { formatClock, formatDistance, makeProjection, type Climb, type RoutePoint } from '@/core';
+import { formatClock, formatDistance, makeProjection, type Climb, type RoutePoint, type WeekTotal } from '@/core';
 import { useTheme } from '@/ui';
 import { formatDay } from '@/ui/dates';
 
@@ -226,3 +226,61 @@ export function AdvantageChart({ series, length, height = 140 }: { series: { d: 
 }
 
 const styles = StyleSheet.create({ chart: { overflow: 'hidden' } });
+
+/** Distance per week as bars, oldest on the left; this week (the last bar) in the accent colour. */
+export function WeeklyDistanceChart({ weeks, height = 150 }: { weeks: WeekTotal[]; height?: number }) {
+  const { colors } = useTheme();
+  const [width, onLayout] = useWidth();
+  let body = null;
+  if (width > 0 && weeks.length > 0) {
+    const top = 18;
+    const bottom = height - 20;
+    const maxKm = Math.max(...weeks.map((w) => w.distance / 1000), 1);
+    // a round scale: 5, 10, 20, 25, 50 … km
+    const scale = [5, 10, 20, 25, 50, 75, 100, 150, 200].find((k) => k >= maxKm) ?? Math.ceil(maxKm / 100) * 100;
+    const slot = width / weeks.length;
+    const barW = Math.min(28, slot * 0.6);
+    const Y = (km: number) => bottom - (km / scale) * (bottom - top);
+    const last = weeks.length - 1;
+    body = (
+      <Svg width={width} height={height}>
+        <Line x1={0} x2={width} y1={Y(scale)} y2={Y(scale)} stroke={colors.separator} strokeWidth={1} strokeDasharray="3 4" />
+        <SvgText x={width} y={Y(scale) - 5} fontSize={11} fill={colors.secondaryLabel} textAnchor="end">
+          {`${scale} km`}
+        </SvgText>
+        <Line x1={0} x2={width} y1={bottom} y2={bottom} stroke={colors.separator} strokeWidth={1} />
+        {weeks.map((w, i) => {
+          const km = w.distance / 1000;
+          const h = Math.max(bottom - Y(km), w.runs > 0 ? 3 : 0);
+          return h > 0 ? (
+            <Rect
+              key={w.start}
+              x={slot * i + (slot - barW) / 2}
+              y={bottom - h}
+              width={barW}
+              height={h}
+              rx={Math.min(6, barW / 3)}
+              fill={i === last ? colors.accent : colors.fillStrong}
+            />
+          ) : null;
+        })}
+        <SvgText x={0} y={height - 4} fontSize={11} fill={colors.secondaryLabel}>
+          {formatWeek(weeks[0].start)}
+        </SvgText>
+        <SvgText x={width} y={height - 4} fontSize={11} fill={colors.accent} fontWeight="600" textAnchor="end">
+          This week
+        </SvgText>
+      </Svg>
+    );
+  }
+  const desc = weeks.map((w, i) => `${i === weeks.length - 1 ? 'this week' : `week of ${formatWeek(w.start)}`} ${formatDistance(w.distance)}`).join(', ');
+  return (
+    <View onLayout={onLayout} style={{ height }} accessible accessibilityRole="image" accessibilityLabel={`Distance per week: ${desc}`}>
+      {body}
+    </View>
+  );
+}
+
+const weekFormat = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
+/** "12 Oct" */
+const formatWeek = (ms: number) => weekFormat.format(ms);

@@ -25,5 +25,6 @@ export * from './session';
 export * from './route-builder';
 export * from './cues';
 export * from './stats';
+export * from './activity';
 export * from './gpx';
 export * from './live-activity-payload';

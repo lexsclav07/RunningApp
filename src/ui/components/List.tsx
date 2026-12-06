@@ -8,16 +8,21 @@ import { Icon } from './Icon';
 import { Text } from './Text';
 
 /** Inset-grouped section, as in Settings.app: optional header, rounded surface, hairline separators. */
+/** A grouped-list section title on its own (for content that isn't a list, such as tiles). */
+export function SectionHeader({ title, inset = true }: { title: string; inset?: boolean }) {
+  return (
+    <Text variant="footnote" color="secondaryLabel" style={[styles.header, inset && styles.headerInset]} accessibilityRole="header">
+      {title.toUpperCase()}
+    </Text>
+  );
+}
+
 export function ListSection({ header, footer, children, style }: { header?: string; footer?: ReactNode; children: ReactNode; style?: ViewStyle }) {
   const { colors } = useTheme();
   const rows = Children.toArray(children).filter(isValidElement);
   return (
     <View style={[styles.section, style]}>
-      {header ? (
-        <Text variant="footnote" color="secondaryLabel" style={styles.header} accessibilityRole="header">
-          {header.toUpperCase()}
-        </Text>
-      ) : null}
+      {header ? <SectionHeader title={header} inset={false} /> : null}
       <View style={[styles.group, { backgroundColor: colors.surface }]}>
         {rows.map((row, i) => (
           <Fragment key={row.key ?? i}>
@@ -122,6 +127,7 @@ export function ListRow({
 const styles = StyleSheet.create({
   section: { marginHorizontal: space.l, marginBottom: space.xxl },
   header: { marginLeft: space.l, marginBottom: space.xs + 2 },
+  headerInset: { marginLeft: space.l * 2 },
   footer: { marginHorizontal: space.l, marginTop: space.xs + 2 },
   group: { borderRadius: radius.s, overflow: 'hidden', borderCurve: 'continuous' },
   separator: { height: StyleSheet.hairlineWidth, marginLeft: space.l },
