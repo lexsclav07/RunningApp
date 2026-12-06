@@ -49,6 +49,8 @@ export interface PersistedRunConfig {
   autoPause?: boolean;
   /** Ghost negative split (%), see ghostProfile; absent = even. */
   negativeSplitPercent?: number;
+  /** Which earlier run `referenceRunId` was chosen as (absent = the route's reference). */
+  opponent?: 'reference' | 'best' | 'latest'; // see src/state/opponent.ts
 }
 
 export type RunStatus = 'active' | 'completed';

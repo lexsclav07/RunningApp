@@ -34,6 +34,8 @@ import {
   type SqlDb,
 } from '@/data';
 
+import { opponentRunId, type Opponent } from './opponent';
+
 export type TapKind = 'start' | 'pause' | 'resume' | 'finish';
 
 /** Everything platform-specific the controller uses, injected so it can be tested without a phone. */
@@ -63,6 +65,8 @@ export interface ControllerState {
   hasBaselineAndGhost: boolean;
   /** Half-range (s) of the performance bar; grows quickly and shrinks reluctantly (see barScale). */
   barScale: number;
+  /** The earlier run this route run races; null in record mode. */
+  opponent: Opponent | null;
   snapshot: LiveSnapshot | null;
 }
 
@@ -73,6 +77,8 @@ export interface StartRunOptions {
   targetFinishSec?: number | null;
   /** Ghost negative split (%); undefined = the route's saved target pacing. */
   negativeSplitPercent?: number;
+  /** The earlier run to race (default: the route's reference); the route's saved reference is unchanged. */
+  opponent?: Opponent;
   primary?: PrimaryComparison;
   source?: RunSource;
 }
@@ -87,6 +93,7 @@ const IDLE: ControllerState = {
   tracking: null,
   hasBaselineAndGhost: false,
   barScale: 10,
+  opponent: null,
   snapshot: null,
 };
 
@@ -165,22 +172,27 @@ export class RunController {
         if (!opts.routeId) throw new Error('Choose a route first.');
         const route = await getRoute(db, opts.routeId);
         if (!route) throw new Error('That route no longer exists.');
-        const reference = await getRunProfile(db, route.referenceRunId);
+        const opponent = opts.opponent ?? 'reference';
+        const referenceRunId = opponentRunId(route, await listRuns(db, { routeId: route.id, status: 'completed' }), opponent);
+        const reference = await getRunProfile(db, referenceRunId);
         if (!reference) throw new Error('This route has no usable reference run.');
         const refFinish = reference.t[reference.t.length - 1];
+        // without an explicit target, the route's saved target applies unless it compares with the reference only
         const target =
           opts.targetFinishSec !== undefined
             ? opts.targetFinishSec
-            : route.target
+            : route.target && route.comparisonMode !== 'baseline'
               ? resolveTargetFinish(refFinish, route.target)
               : null;
+        const leadWith: PrimaryComparison = route.comparisonMode === 'ghost' ? 'ghost' : settings.defaultPrimary;
         persisted = {
           ...persisted,
           routeId: route.id,
-          referenceRunId: route.referenceRunId,
+          referenceRunId,
+          opponent,
           targetFinishSec: target,
           negativeSplitPercent: target !== null ? (opts.negativeSplitPercent ?? route.target?.negativeSplitPercent ?? 0) : 0,
-          primary: opts.primary ?? (target !== null ? settings.defaultPrimary : 'baseline'),
+          primary: opts.primary ?? (target !== null ? leadWith : 'baseline'),
         };
       }
       const { config, routeName } = await this.sessionConfig(db, persisted);
@@ -439,6 +451,7 @@ export class RunController {
       tracking: a.tracking,
       hasBaselineAndGhost: snap.route !== null && snap.route.ghost !== null,
       barScale: a.barScale,
+      opponent: a.persisted.mode === 'route' ? (a.persisted.opponent ?? 'reference') : null,
       snapshot: snap,
     };
     this.emit();

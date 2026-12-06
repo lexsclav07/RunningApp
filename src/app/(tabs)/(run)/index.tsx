@@ -8,7 +8,8 @@ import { setTarget } from '@/data';
 import { ensureRunPermissions } from '@/features/run/permissions';
 import { useWarmup } from '@/features/run/use-warmup';
 import { runController } from '@/state/controller-instance';
-import { useMutation, useRoute, useRoutes, useRunRecord, useSettings } from '@/state/data-store';
+import { useMutation, useRoute, useRoutes, useRunRecord, useRuns, useSettings } from '@/state/data-store';
+import { OPPONENT_LABEL, opponentRunId, type Opponent } from '@/state/opponent';
 import { setPendingStart } from '@/state/pending-start';
 import { selectRoute, useSelectedRouteId } from '@/state/selection';
 import { useRun } from '@/state/use-run';
@@ -20,10 +21,11 @@ type Mode = 'route' | 'record';
 const GPS_TEXT = { good: 'Ready', fair: 'Fair', poor: 'Weak', none: 'Searching…' } as const;
 
 /** "The ghost runs your reference 30 s faster, …" in words for the Ghost section footer. */
-function ghostFooter(fasterSec: number, negativeSplitPercent: number): string {
+function ghostFooter(fasterSec: number, negativeSplitPercent: number, opponent: Opponent): string {
   const by = formatDelta(Math.abs(fasterSec)).replace('+', '');
   const pacing = negativeSplitPercent > 0 ? `, starting slower and finishing faster (${negativeSplitPercent}% negative split)` : '';
-  return `The ghost runs your reference ${by} ${fasterSec >= 0 ? 'faster' : 'slower'}${pacing}, keeping its pacing on the hills.`;
+  const whose = OPPONENT_LABEL[opponent].toLowerCase();
+  return `The ghost runs your ${whose} ${by} ${fasterSec >= 0 ? 'faster' : 'slower'}${pacing}, keeping its pacing on the hills.`;
 }
 
 export default function RunSetup() {
@@ -34,6 +36,7 @@ export default function RunSetup() {
   const [starting, setStarting] = useState(false);
   const mutate = useMutation();
   const [settings] = useSettings();
+  const [opponent, setOpponent] = useState<Opponent>('reference');
 
   // default to the most recently used route
   useEffect(() => {
@@ -45,7 +48,12 @@ export default function RunSetup() {
   const hasRoutes = (routes?.length ?? 0) > 0;
   const effectiveMode: Mode = hasRoutes ? mode : 'record';
   const { data: route } = useRoute(effectiveMode === 'route' ? (selectedId ?? undefined) : undefined);
-  const { data: reference } = useRunRecord(route?.referenceRunId);
+  const { data: routeRuns } = useRuns(route?.id);
+  // the run to race: the reference, the best or the latest run (this run only; the saved reference stays)
+  const finishedRuns = (routeRuns ?? []).filter((r) => r.routeId === route?.id && r.summary?.route?.completed).length;
+  const racing: Opponent = finishedRuns >= 2 ? opponent : 'reference';
+  const opponentId = route ? opponentRunId(route, routeRuns ?? [], racing) : undefined;
+  const { data: reference } = useRunRecord(opponentId);
   const warmup = useWarmup(run.status === 'idle');
 
   const refFinish = reference?.finishSec ?? null;
@@ -56,15 +64,8 @@ export default function RunSetup() {
     if (starting) return;
     setStarting(true);
     try {
-      const opts =
-        effectiveMode === 'route' && route
-          ? {
-              mode: 'route' as const,
-              routeId: route.id,
-              targetFinishSec: compare === 'baseline' ? null : targetSec,
-              primary: compare === 'baseline' ? ('baseline' as const) : ('ghost' as const),
-            }
-          : { mode: 'record' as const };
+      // the controller applies the route's target and comparison, against the chosen run
+      const opts = effectiveMode === 'route' && route ? { mode: 'route' as const, routeId: route.id, opponent: racing } : { mode: 'record' as const };
       // permission prompts come before the countdown, never during it
       if (!simulated && !(await ensureRunPermissions())) return;
       const points = route && effectiveMode === 'route' ? route.geometry.points : sampleRouteShape();
@@ -129,17 +130,37 @@ export default function RunSetup() {
               accessibilityHint="Choose another route"
             />
             <ListRow
-              title="Reference"
+              title={racing === 'reference' ? 'Reference' : OPPONENT_LABEL[racing]}
               value={reference && refFinish !== null ? `${formatClock(refFinish)} · ${formatDay(reference.startedAt)}` : '—'}
               numericValue
-              onPress={() => router.push(`/routes/${route.id}`)}
+              onPress={() => (opponentId ? router.push(`/run/${opponentId}`) : router.push(`/routes/${route.id}`))}
+              accessibilityHint="Shows the run you’ll race"
             />
           </ListSection>
+          {finishedRuns >= 2 ? (
+            <ListSection
+              header="Race Against"
+              footer={racing === 'reference' ? 'Your route’s reference run.' : `For this run only. The route’s reference stays as it is.`}
+            >
+              <View style={styles.segmentInset}>
+                <SegmentedControl<Opponent>
+                  accessibilityLabel="Race against"
+                  value={racing}
+                  onChange={setOpponent}
+                  options={[
+                    { value: 'reference', label: 'Reference' },
+                    { value: 'best', label: 'Best Run' },
+                    { value: 'latest', label: 'Last Run' },
+                  ]}
+                />
+              </View>
+            </ListSection>
+          ) : null}
           <ListSection
             header="Ghost"
             footer={
               targetSec !== null && refFinish !== null
-                ? ghostFooter(refFinish - targetSec, route.target?.negativeSplitPercent ?? 0)
+                ? ghostFooter(refFinish - targetSec, route.target?.negativeSplitPercent ?? 0, racing)
                 : 'Set a target finish time to race a ghost of your reference run.'
             }
           >

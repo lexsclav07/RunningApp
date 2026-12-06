@@ -13,6 +13,7 @@ import {
   createActiveRun,
   createRouteFromRun,
   getActiveRun,
+  getRoute,
   getRun,
   getRunEvents,
   listRuns,
@@ -251,6 +252,59 @@ describe('RunController', () => {
     await even.startRun({ mode: 'route', routeId, source: 'gps' });
     await feed(even, fixes.slice(0, 200));
     expect(ahead).toBeGreaterThan(even.getSnapshot().snapshot!.route!.ghost!.advantage + 1);
+  });
+
+  it('races the best or last run for this run only, and keeps it through recovery', async () => {
+    const routeId = await seedRoute();
+    const first = new RunController(deps());
+    await first.startRun({ mode: 'route', routeId, source: 'gps' });
+    await feed(first, secondRun()); // 3.1 m/s: faster than the 3 m/s recording
+    clock += 5000;
+    const { runId: fastId } = await first.finish();
+
+    clock = T0 + 2 * 86_400_000;
+    const c = new RunController(deps());
+    await c.startRun({ mode: 'route', routeId, opponent: 'best', source: 'gps' });
+    expect(c.getSnapshot().opponent).toBe('best');
+    const stored = await getRun(db, c.getSnapshot().runId!);
+    expect(stored?.config).toMatchObject({ referenceRunId: fastId, opponent: 'best' });
+    expect((await getRoute(db, routeId))?.referenceRunId).toBe('rec'); // unchanged
+    const b = new RunController(deps());
+    expect(await b.recover()).toBe(true);
+    expect(b.getSnapshot().opponent).toBe('best');
+    await b.discard();
+
+    const d = new RunController(deps());
+    await d.startRun({ mode: 'route', routeId, opponent: 'latest', source: 'gps' });
+    expect((await getRun(db, d.getSnapshot().runId!))?.config.referenceRunId).toBe(fastId);
+    await d.discard();
+    const e = new RunController(deps());
+    await e.startRun({ mode: 'route', routeId, source: 'gps' });
+    expect(e.getSnapshot().opponent).toBe('reference');
+    expect((await getRun(db, e.getSnapshot().runId!))?.config.referenceRunId).toBe('rec');
+  });
+
+  it('applies the route’s comparison: reference only, ghost only, or both led by the setting', async () => {
+    const routeId = await seedRoute();
+    const start = async () => {
+      const c = new RunController(deps());
+      await c.startRun({ mode: 'route', routeId, source: 'gps' });
+      const config = (await getRun(db, c.getSnapshot().runId!))!.config;
+      await c.discard();
+      return { target: config.targetFinishSec, primary: config.primary };
+    };
+    const target = { kind: 'improvementSeconds', seconds: 20 } as const;
+    await setTarget(db, routeId, target, 'baseline');
+    expect(await start()).toEqual({ target: null, primary: 'baseline' });
+    await setTarget(db, routeId, target, 'ghost');
+    await saveSettings(db, { defaultPrimary: 'baseline' });
+    expect(await start()).toMatchObject({ primary: 'ghost' });
+    await setTarget(db, routeId, target, 'both');
+    expect(await start()).toMatchObject({ primary: 'baseline' }); // Settings › Lead with Reference
+    await saveSettings(db, { defaultPrimary: 'ghost' });
+    const both = await start();
+    expect(both.primary).toBe('ghost');
+    expect(both.target).toBeGreaterThan(0);
   });
 
   it('turns the Announce settings into cue options', () => {

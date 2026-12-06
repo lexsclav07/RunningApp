@@ -22,6 +22,7 @@ import { StatusChips } from '@/features/run/StatusChips';
 import { feedbackService } from '@/services/feedback';
 import { runController } from '@/state/controller-instance';
 import { useSettings } from '@/state/data-store';
+import { OPPONENT_LABEL } from '@/state/opponent';
 import { getPendingStart, setPendingStart } from '@/state/pending-start';
 import { useRun } from '@/state/use-run';
 import { Badge, ForceDark, Icon, Text, fonts, numeric, space, useTheme } from '@/ui';
@@ -153,6 +154,7 @@ function LiveRunBody({ settings }: { settings: Settings | undefined }) {
             {s.phase === 'paused' ? <Badge label="Paused" tone="warning" /> : null}
             {s.autoPaused ? <Badge label="Auto-paused" tone="warning" /> : null}
             {run.mode === 'record' ? <Badge label="Recording route" tone="accent" /> : null}
+            {run.opponent && run.opponent !== 'reference' ? <Badge label={`vs ${OPPONENT_LABEL[run.opponent]}`} tone="accent" /> : null}
           </View>
           <StatusChips
             gps={s.gps.quality}

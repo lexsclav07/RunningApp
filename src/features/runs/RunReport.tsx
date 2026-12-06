@@ -10,6 +10,9 @@ import { formatDayTime } from '@/ui/dates';
 
 import { recordName, recordsSetByRun } from './records';
 
+/** What the run's baseline comparison was against. */
+const OPPONENT_TITLE = { reference: 'Reference Run', best: 'Your Best Run', latest: 'Your Last Run' } as const;
+
 function SplitRow({ s }: { s: SplitResult }) {
   const { colors } = useTheme();
   const tone = s.splitDiff >= 0 ? colors.ahead : colors.behind;
@@ -70,7 +73,7 @@ export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord |
       {r && (r.baselineFinalAdvantage !== null || r.ghostFinalAdvantage !== null) ? (
         <ListSection header="Compared With">
           {r.baselineFinalAdvantage !== null ? (
-            <ListRow title="Reference Run" value={formatDelta(r.baselineFinalAdvantage)} numericValue />
+            <ListRow title={OPPONENT_TITLE[run.config.opponent ?? 'reference']} value={formatDelta(r.baselineFinalAdvantage)} numericValue />
           ) : null}
           {r.ghostFinalAdvantage !== null ? <ListRow title="Ghost Target" value={formatDelta(r.ghostFinalAdvantage)} numericValue /> : null}
           {previousBest !== null ? (
