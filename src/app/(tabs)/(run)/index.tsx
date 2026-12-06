@@ -8,7 +8,8 @@ import { setTarget } from '@/data';
 import { ensureRunPermissions } from '@/features/run/permissions';
 import { useWarmup } from '@/features/run/use-warmup';
 import { runController } from '@/state/controller-instance';
-import { useMutation, useRoute, useRoutes, useRunRecord } from '@/state/data-store';
+import { useMutation, useRoute, useRoutes, useRunRecord, useSettings } from '@/state/data-store';
+import { setPendingStart } from '@/state/pending-start';
 import { selectRoute, useSelectedRouteId } from '@/state/selection';
 import { useRun } from '@/state/use-run';
 import { Button, ListRow, ListSection, Screen, SegmentedControl, Text, space } from '@/ui';
@@ -32,6 +33,7 @@ export default function RunSetup() {
   const [mode, setMode] = useState<Mode>('route');
   const [starting, setStarting] = useState(false);
   const mutate = useMutation();
+  const [settings] = useSettings();
 
   // default to the most recently used route
   useEffect(() => {
@@ -63,11 +65,19 @@ export default function RunSetup() {
               primary: compare === 'baseline' ? ('baseline' as const) : ('ghost' as const),
             }
           : { mode: 'record' as const };
-      if (simulated) {
-        await startSimulatedRun(runController, route && effectiveMode === 'route' ? route.geometry.points : sampleRouteShape(), opts);
+      // permission prompts come before the countdown, never during it
+      if (!simulated && !(await ensureRunPermissions())) return;
+      const points = route && effectiveMode === 'route' ? route.geometry.points : sampleRouteShape();
+      const begin = async () => {
+        if (simulated) await startSimulatedRun(runController, points, opts);
+        else await runController.startRun({ ...opts, source: 'gps' });
+      };
+      const countdownSec = settings?.countdownSec ?? 0;
+      if (countdownSec > 0) {
+        // the run screen counts down, then starts the run in place
+        setPendingStart({ begin, countdownSec, title: effectiveMode === 'route' && route ? route.name : 'New Route' });
       } else {
-        if (!(await ensureRunPermissions())) return;
-        await runController.startRun({ ...opts, source: 'gps' });
+        await begin();
       }
       router.push('/live');
     } catch (e) {

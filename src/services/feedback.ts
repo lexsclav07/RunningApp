@@ -42,4 +42,9 @@ export const feedbackService = {
   tap(kind: TapKind, settings: Settings): void {
     if (settings.haptics) haptic(kind);
   },
+  /** One countdown step before a run: "3", "2", "1" (light taps), then "Go" (success) at 0. */
+  countdown(remaining: number, settings: Settings): void {
+    if (settings.haptics) haptic(remaining > 0 ? 'light' : 'success');
+    if (settings.audioCues) Speech.speak(remaining > 0 ? String(remaining) : 'Go', { rate: 0.5 });
+  },
 };

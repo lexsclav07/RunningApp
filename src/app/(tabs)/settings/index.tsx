@@ -14,6 +14,7 @@ import { ListRow, ListSection, Screen, SegmentedControl, space, useTheme } from 
 const THRESHOLDS = [3, 5, 10, 15];
 const COOLDOWNS = [20, 30, 60, 120];
 const INTERVALS: Settings['checkpointInterval'][] = ['auto', 100, 250, 500, 1000];
+const COUNTDOWNS: Settings['countdownSec'][] = [0, 3, 5];
 const next = <T,>(xs: readonly T[], x: T) => xs[(xs.indexOf(x) + 1) % xs.length];
 
 export default function SettingsScreen() {
@@ -77,8 +78,15 @@ export default function SettingsScreen() {
 
       <ListSection
         header="Run Clock"
-        footer="Auto-pause stops the clock about 2 seconds after you stand still (traffic lights, crossings) and restarts it when you move. Walking never pauses it. Runs recorded with auto-pause leave stops out, so compare them with runs recorded the same way."
+        footer="The countdown gives you time to put your iPhone away before the clock starts. Auto-pause stops the clock about 2 seconds after you stand still (traffic lights, crossings) and restarts it when you move. Walking never pauses it. Runs recorded with auto-pause leave stops out, so compare them with runs recorded the same way."
       >
+        <ListRow
+          title="Countdown"
+          value={settings.countdownSec > 0 ? `${settings.countdownSec} s` : 'Off'}
+          numericValue
+          onPress={() => void save({ countdownSec: next(COUNTDOWNS, settings.countdownSec) })}
+          accessibilityHint="Cycles through off, 3 and 5 seconds"
+        />
         <ListRow title="Auto-Pause" accessory={toggle('autoPause', 'Auto-pause at stops')} />
       </ListSection>
 

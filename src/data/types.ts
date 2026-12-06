@@ -90,6 +90,8 @@ export interface Settings {
   defaultPrimary: PrimaryComparison;
   checkpointInterval: 'auto' | 100 | 250 | 500 | 1000;
   autoPause: boolean;
+  /** Seconds counted down before a run starts; 0 = start at once. */
+  countdownSec: 0 | 3 | 5;
 }
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
@@ -104,6 +106,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   defaultPrimary: 'ghost',
   checkpointInterval: 'auto',
   autoPause: false,
+  countdownSec: 3,
 });
 
 export interface BackupV1 {

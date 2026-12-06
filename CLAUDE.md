@@ -30,7 +30,7 @@ The layers depend on each other in this order only: `src/core` ← `src/data` �
 - **`src/core`: pure TypeScript engine.** It never imports React, React Native, Expo or app folders; `eslint.config.js` enforces this. Import it via `@/core`.
   - A run is an ordered **event log** (`SessionEvent`: start/pause/resume/finish/fix). `RunSession.replay(config, events)` reproduces a run exactly. That replay is how crash recovery works, how a recording becomes a route (`buildRouteFromRecording`), and how any run is measured against a route (`computeRunProfile`).
   - `RouteMatcher` (`matcher.ts`, algorithm in its header) turns fixes into monotonic route progress. A search window along the route is what keeps loops and out-and-backs on the correct leg.
-  - A `TimeProfile` maps route progress (m) to run time (s). Advantage = `timeAt(profile, progress) − runSec`, positive = ahead. The ghost is `scaleProfile(reference, target)`.
+  - A `TimeProfile` maps route progress (m) to run time (s). Advantage = `timeAt(profile, progress) − runSec`, positive = ahead. The ghost is `ghostProfile(reference, target, negativeSplitPercent)`: `scaleProfile` when even, otherwise the reference tilted to start slower and finish faster first.
   - Units: fix timestamps are epoch **ms**; every duration is **seconds**. `runSec` excludes manual pauses and, when the run has `autoPause` on (`auto-pause.ts`), detected stops; it is used for all comparisons and never goes backwards. The finish time is the route-end crossing, not the moment Finish was tapped.
   - `sim/` holds the deterministic GPS simulator used by tests and by the app's sample data.
 - **`src/data`: SQLite.** It works through the `SqlDb` interface: expo-sqlite in the app (`expo-db.ts`), `node:sqlite` in tests (`testing/node-sqlite.ts`). Migrations are keyed to `PRAGMA user_version` in `schema.ts`; append new ones, never edit shipped ones.
@@ -40,6 +40,7 @@ The layers depend on each other in this order only: `src/core` ← `src/data` �
   - `RunController` owns the active run. It applies GPS batches, flushes events to SQLite every 5 s or 10 events, recovers by replay, and drives cues, keep-awake and the Live Activity. Every operation goes through one queue.
   - It's platform-free and tested with fakes. `controller-instance.ts` wires it to device services.
   - `data-store.tsx` provides query hooks that refetch on `emitDataChanged()`.
+  - `pending-start.ts` hands a run waiting for its countdown from the Run tab to `live.tsx`, which counts down and then starts it in place.
 - **`src/services`: device integrations.**
   - `location-task.ts` defines the background location task at module scope. It must stay the first import of `src/app/_layout.tsx`, because iOS can relaunch the app in the background straight into that task.
   - The Live Activity uses platform files: `live-activity.ios.ts` (expo-widgets) and a no-op `live-activity.ts`.

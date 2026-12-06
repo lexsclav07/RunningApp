@@ -1,5 +1,6 @@
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { useState } from 'react';
 import { ActionSheetIOS, Alert, Platform, StyleSheet, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -11,13 +12,17 @@ import {
   type LiveSnapshot,
   type PrimaryComparison,
 } from '@/core';
+import type { Settings } from '@/data';
+import { Countdown } from '@/features/run/Countdown';
 import { DeltaHero } from '@/features/run/DeltaHero';
 import { DivergingBar } from '@/features/run/DivergingBar';
 import { MetricCell } from '@/features/run/MetricCell';
 import { RunControls } from '@/features/run/RunControls';
 import { StatusChips } from '@/features/run/StatusChips';
+import { feedbackService } from '@/services/feedback';
 import { runController } from '@/state/controller-instance';
 import { useSettings } from '@/state/data-store';
+import { getPendingStart, setPendingStart } from '@/state/pending-start';
 import { useRun } from '@/state/use-run';
 import { Badge, ForceDark, Icon, Text, fonts, numeric, space, useTheme } from '@/ui';
 
@@ -59,17 +64,49 @@ export default function LiveRun() {
   const [settings] = useSettings();
   return (
     <ForceDark value={settings?.runScreenAlwaysDark ?? true}>
-      <LiveRunBody />
+      <LiveRunBody settings={settings} />
     </ForceDark>
   );
 }
 
-function LiveRunBody() {
+function LiveRunBody({ settings }: { settings: Settings | undefined }) {
   const run = useRun();
   const { colors, dark } = useTheme();
+  // a run waiting for its countdown (set by the Run tab just before opening this screen)
+  const [pending, setPending] = useState(getPendingStart);
   const s = run.snapshot;
 
   if (run.status !== 'active' || !s) {
+    if (pending) {
+      const go = () => {
+        setPendingStart(null);
+        pending.begin().then(
+          () => setPending(null),
+          (e: unknown) => {
+            setPending(null);
+            Alert.alert('Could Not Start', e instanceof Error ? e.message : String(e));
+            router.back();
+          },
+        );
+      };
+      const cancel = () => {
+        setPendingStart(null);
+        setPending(null);
+        router.back();
+      };
+      return (
+        <>
+          <StatusBar style={dark ? 'light' : 'dark'} />
+          <Countdown
+            seconds={pending.countdownSec}
+            title={pending.title}
+            onTick={(n) => settings && feedbackService.countdown(n, settings)}
+            onDone={go}
+            onCancel={cancel}
+          />
+        </>
+      );
+    }
     return <View style={[styles.flex, { backgroundColor: colors.background }]} />;
   }
 
