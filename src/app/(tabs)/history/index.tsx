@@ -2,12 +2,13 @@ import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { View } from 'react-native';
 
-import { formatClock, formatDistance } from '@/core';
+import { formatClock, formatDistance, formatPace } from '@/core';
 import { WeeklyDistanceChart } from '@/features/charts/Charts';
 import { WEEKS, streakText, weeklyActivity } from '@/features/runs/activity';
+import { recordName, recordsFor } from '@/features/runs/records';
 import { useRoutes, useRuns } from '@/state/data-store';
 import { EmptyState, ListRow, ListSection, Screen, SectionHeader, Tile, TileGrid, space } from '@/ui';
-import { formatRelativeDay } from '@/ui/dates';
+import { formatDay, formatRelativeDay } from '@/ui/dates';
 
 export default function HistoryScreen() {
   const { data: routes } = useRoutes();
@@ -24,6 +25,7 @@ export default function HistoryScreen() {
     );
   }
   const activity = weeklyActivity(runs, now);
+  const records = recordsFor(runs);
   return (
     <Screen>
       {activity ? (
@@ -43,6 +45,34 @@ export default function HistoryScreen() {
             </View>
           </ListSection>
         </>
+      ) : null}
+      {records ? (
+        <ListSection
+          header={records.sample ? 'Personal Records · Sample' : 'Personal Records'}
+          footer="Fastest time over each distance within any run, on any route, and your longest run."
+        >
+          {records.records.fastest.map((f) => (
+            <ListRow
+              key={f.distance}
+              icon="stopwatch"
+              title={recordName(f.distance)}
+              subtitle={`${formatPace((f.sec / f.distance) * 1000)} /km · ${formatDay(f.startedAt)}`}
+              value={formatClock(f.sec)}
+              numericValue
+              onPress={() => router.push(`/run/${f.runId}`)}
+            />
+          ))}
+          {records.records.longest ? (
+            <ListRow
+              icon="point.topleft.down.to.point.bottomright.curvepath"
+              title="Longest Run"
+              subtitle={formatDay(records.records.longest.startedAt)}
+              value={formatDistance(records.records.longest.distance)}
+              numericValue
+              onPress={() => router.push(`/run/${records.records.longest!.runId}`)}
+            />
+          ) : null}
+        </ListSection>
       ) : null}
       <ListSection header="Routes">
         {withRuns.map((r) => (

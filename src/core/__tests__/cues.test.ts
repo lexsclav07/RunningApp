@@ -34,6 +34,8 @@ function snap(
     climb?: { distanceTo: number; climb: Climb; bestSec?: number | null } | null;
     required?: RequiredPace | null;
     finishedSec?: number | null;
+    previousBestSec?: number | null;
+    lastKm?: LiveSnapshot['lastKm'];
     quality?: LiveSnapshot['gps']['quality'];
     mode?: 'record' | 'route';
     primary?: Route['primary'];
@@ -48,6 +50,7 @@ function snap(
     remaining: 2000 - (o.progress ?? 300),
     offset: 3,
     finishedSec: o.finishedSec ?? null,
+    previousBestSec: o.previousBestSec ?? null,
     reliable: o.reliable ?? true,
     baseline: reading,
     ghost: reading ? { ...reading, targetFinishSec: 600 } : null,
@@ -70,6 +73,7 @@ function snap(
     distance: 300,
     paceSecPerKm: 300,
     avgPaceSecPerKm: 300,
+    lastKm: o.lastKm ?? null,
     gps: { quality: o.quality ?? 'good', accuracy: 5, lastFixAgeSec: 0 },
     route: o.mode === 'record' ? null : route,
   };

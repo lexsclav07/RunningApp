@@ -19,6 +19,7 @@ function snap(o: Partial<LiveSnapshot> & { ghostAdv?: number | null; baselineAdv
     distance: 1830,
     paceSecPerKm: 307,
     avgPaceSecPerKm: 328,
+    lastKm: null,
     gps: { quality: 'good', accuracy: 5, lastFixAgeSec: 0 },
     route: {
       match: 'onRoute',
@@ -27,6 +28,7 @@ function snap(o: Partial<LiveSnapshot> & { ghostAdv?: number | null; baselineAdv
       remaining: 3200,
       offset: 2,
       finishedSec: null,
+      previousBestSec: null,
       reliable: true,
       baseline: baselineAdv === null ? null : reading(baselineAdv),
       ghost: ghostAdv === null ? null : { ...reading(ghostAdv), targetFinishSec: 1770 },

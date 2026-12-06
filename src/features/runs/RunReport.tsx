@@ -4,8 +4,11 @@ import { formatClock, formatDelta, formatDistance, formatPace, type SplitResult 
 import type { RouteRecord, RunRecord } from '@/data';
 import { AdvantageChart } from '@/features/charts/Charts';
 import { RunMap } from '@/features/charts/RunMap';
+import { useRuns } from '@/state/data-store';
 import { Badge, ListRow, ListSection, Text, fonts, numeric, space, useTheme } from '@/ui';
 import { formatDayTime } from '@/ui/dates';
+
+import { recordName, recordsSetByRun } from './records';
 
 function SplitRow({ s }: { s: SplitResult }) {
   const { colors } = useTheme();
@@ -35,11 +38,18 @@ function SplitRow({ s }: { s: SplitResult }) {
 /** Finish, comparisons, splits and the ahead/behind chart for one completed run. */
 export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord | null }) {
   const { colors } = useTheme();
+  const { data: allRuns } = useRuns();
   const s = run.summary;
   if (!s) return null;
   const r = s.route;
   const headline = r?.finishSec ?? s.runSec;
   const ghostSeries = r && r.ghostSeries.length > 1 ? r.ghostSeries : null;
+  const previousBest = r?.completed && r.finishSec !== null && r.previousBestSec != null ? r.previousBestSec : null;
+  const newRouteBest = previousBest !== null && r!.finishSec! < previousBest;
+  const records = allRuns ? recordsSetByRun(run, allRuns) : null;
+  const efforts = s.bestEfforts ?? [];
+  const kms = !r || r.splits.length === 0 ? (s.kmSplits ?? []) : [];
+  const fastestKm = kms.length > 1 ? kms.indexOf(Math.min(...kms)) : -1;
   return (
     <>
       <View style={styles.hero} accessible accessibilityLabel={`${r ? (r.completed ? 'Finish time' : 'Run time, route not completed') : 'Time'} ${formatClock(headline)}`}>
@@ -51,6 +61,7 @@ export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord |
           <Text variant="footnote" color="secondaryLabel">
             {formatDayTime(run.startedAt)}
           </Text>
+          {newRouteBest ? <Badge label="New Route Best" tone="accent" /> : null}
           {run.source === 'simulated' ? <Badge label="Simulated" tone="warning" /> : null}
           {run.isSample ? <Badge label="Sample" /> : null}
         </View>
@@ -62,6 +73,16 @@ export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord |
             <ListRow title="Reference Run" value={formatDelta(r.baselineFinalAdvantage)} numericValue />
           ) : null}
           {r.ghostFinalAdvantage !== null ? <ListRow title="Ghost Target" value={formatDelta(r.ghostFinalAdvantage)} numericValue /> : null}
+          {previousBest !== null ? (
+            <ListRow
+              icon={newRouteBest ? 'star.fill' : undefined}
+              iconColor={colors.accent}
+              title="Your Previous Best"
+              subtitle={formatClock(previousBest)}
+              value={formatDelta(previousBest - r.finishSec!)}
+              numericValue
+            />
+          ) : null}
         </ListSection>
       ) : null}
 
@@ -84,6 +105,34 @@ export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord |
         />
         {r && r.offRouteSec > 0 ? <ListRow title="Off Route" value={formatClock(r.offRouteSec)} numericValue /> : null}
       </ListSection>
+
+      {efforts.length > 0 ? (
+        <ListSection header="Best Efforts" footer="Your fastest time over each distance within this run. A star marks a personal record at the time.">
+          {efforts.map((e) => {
+            const pr = !!records?.distances.includes(e.distance);
+            return (
+              <ListRow
+                key={e.distance}
+                icon={pr ? 'star.fill' : 'stopwatch'}
+                iconColor={pr ? colors.accent : colors.secondaryLabel}
+                title={recordName(e.distance)}
+                subtitle={[`${formatPace((e.sec / e.distance) * 1000)} /km`, pr ? 'Personal record' : null].filter(Boolean).join(' · ')}
+                value={formatClock(e.sec)}
+                numericValue
+              />
+            );
+          })}
+          {records?.longest ? <ListRow icon="star.fill" iconColor={colors.accent} title="Longest Run" subtitle="Personal record" value={formatDistance(s.distance)} numericValue /> : null}
+        </ListSection>
+      ) : null}
+
+      {kms.length > 0 ? (
+        <ListSection header="Kilometres">
+          {kms.map((sec, i) => (
+            <ListRow key={i} title={`Kilometre ${i + 1}`} subtitle={i === fastestKm ? 'Fastest' : undefined} value={formatClock(sec)} numericValue />
+          ))}
+        </ListSection>
+      ) : null}
 
       {r && route ? (
         <ListSection header="Map" footer="Map tiles need an internet connection. The coloured line shows where you gained or lost time.">

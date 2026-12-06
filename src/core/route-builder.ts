@@ -27,9 +27,12 @@ export function computeRunProfile(
   climbs: Climb[],
   reference: TimeProfile,
   events: readonly SessionEvent[],
-  opts: { autoPause?: boolean } = {},
+  opts: { autoPause?: boolean; routeBestSec?: number | null; climbBests?: (number | null)[] } = {},
 ): RunSummary {
-  return RunSession.replay({ mode: 'route', route: { geometry, climbs }, reference, autoPause: opts.autoPause }, events).summary();
+  return RunSession.replay(
+    { mode: 'route', route: { geometry, climbs }, reference, autoPause: opts.autoPause, routeBestSec: opts.routeBestSec, climbBests: opts.climbBests },
+    events,
+  ).summary();
 }
 
 /**

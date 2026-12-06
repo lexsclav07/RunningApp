@@ -31,6 +31,7 @@ import { classifyFix } from './filter';
 import { DEFAULT_MATCHER_OPTIONS, RouteMatcher } from './matcher';
 import { MOVING_SPEED, PaceEstimator } from './pace';
 import { ghostProfile, makeProfile } from './profile';
+import { KmSplitTracker, bestEfforts } from './records';
 import { PerformanceTracker, projectFinish, requiredPace } from './projection';
 import { RunClock } from './run-clock';
 import { buildCheckpoints, checkpointInterval, SplitTracker } from './splits';
@@ -89,6 +90,8 @@ interface RouteRun {
   readonly splits: SplitTracker;
   readonly perf: PerformanceTracker;
   readonly climbTracker: ClimbTracker;
+  /** Fastest earlier finish on the route (SessionConfig.routeBestSec). */
+  readonly previousBestSec: number | null;
   match: MatchResult;
   /** Whether the matcher has been given a fix (it never reports 'lost' before one). */
   sawFix: boolean;
@@ -138,6 +141,9 @@ export class RunSession {
   /** Accepted active fixes and the filtered distance at each (for the summary's elevation). */
   private readonly activeFixes: GpsFix[] = [];
   private readonly activeDist: number[] = [];
+  /** Run time (s) of each active fix, aligned with activeDist (for best efforts). */
+  private readonly activeRunSec: number[] = [];
+  private readonly km = new KmSplitTracker();
 
   constructor(config: SessionConfig) {
     this.mode = config.mode;
@@ -206,6 +212,7 @@ export class RunSession {
       distance: this.distance.total,
       paceSecPerKm: phase === 'running' && !autoPaused ? this.pace.current(runSec) : null,
       avgPaceSecPerKm: avgPace(runSec, this.distance.total),
+      lastKm: this.km.last(),
       gps: { quality, accuracy: gpsLost ? null : this.accuracy, lastFixAgeSec: fixAgeSec },
       route: this.route ? this.routeSnapshot(this.route, now, quality, fixAgeSec) : null,
     };
@@ -229,6 +236,8 @@ export class RunSession {
       avgPaceSecPerKm: avgPace(runSec, this.distance.total),
       pauses: this.clock.pauses(endedAt),
       ...(this.autoPause ? { autoPausedSec: this.autoPause.pausedMsAt(endedAt) / 1000 } : {}),
+      kmSplits: this.km.splits(),
+      bestEfforts: bestEfforts(this.activeDist, this.activeRunSec),
       gps: {
         fixes: g.fixes,
         accepted: g.accepted,
@@ -245,6 +254,7 @@ export class RunSession {
           r.finishedSec !== null ? makeProfile(r.profileD, r.profileT, r.length) : partialProfile(r.profileD, r.profileT),
         splits: r.splits.results(),
         climbs: r.climbTracker.results(),
+        previousBestSec: r.previousBestSec,
         baselineFinalAdvantage: r.baseline?.advantage ?? null,
         ghostFinalAdvantage: r.ghostReading?.advantage ?? null,
         baselineSeries: downsample(r.baselineSeries),
@@ -310,6 +320,8 @@ export class RunSession {
     this.lastActiveRunSec = runSec;
     this.activeFixes.push(fix);
     this.activeDist.push(total);
+    this.activeRunSec.push(runSec);
+    this.km.push(total, runSec);
     if (this.route) this.matchFix(this.route, fix, runSec);
   }
 
@@ -410,6 +422,7 @@ export class RunSession {
       remaining: Math.max(0, r.length - progress),
       offset: lost ? null : r.match.offset,
       finishedSec: r.finishedSec,
+      previousBestSec: r.previousBestSec,
       reliable:
         match === 'onRoute' &&
         (quality === 'good' || quality === 'fair') &&
@@ -475,6 +488,7 @@ function createRouteRun(config: SessionConfig): RouteRun {
     splits: new SplitTracker(buildCheckpoints(length, target, reference, interval)),
     perf: new PerformanceTracker(target),
     climbTracker: new ClimbTracker(route.climbs, config.climbBests ?? []),
+    previousBestSec: config.routeBestSec != null && config.routeBestSec > 0 ? config.routeBestSec : null,
     match: matcher.current(),
     sawFix: false,
     prevFixRunSec: null,

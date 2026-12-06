@@ -310,6 +310,7 @@ export class RunController {
     // fastest earlier time on each hill, from every completed run on this route
     const history = await listRuns(db, { routeId: route.id, status: 'completed' });
     const profiles = history.flatMap((r) => (r.summary?.route ? [r.summary.route.profile] : []));
+    const finishes = history.flatMap((r) => (r.finishSec !== null && r.finishSec > 0 ? [r.finishSec] : []));
     return {
       routeName: route.name,
       config: {
@@ -317,6 +318,7 @@ export class RunController {
         route: { geometry: route.geometry, climbs: route.climbs },
         reference,
         climbBests: climbBests(profiles, route.climbs),
+        routeBestSec: finishes.length > 0 ? Math.min(...finishes) : null,
         autoPause,
         targetFinishSec: p.targetFinishSec,
         negativeSplitPercent: p.negativeSplitPercent ?? 0,

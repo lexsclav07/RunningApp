@@ -1,6 +1,7 @@
 import {
   RunSession,
   buildRouteFromRecording,
+  climbBests,
   computeRunProfile,
   makeRoute,
   simulateRun,
@@ -81,11 +82,21 @@ export async function seedSampleData(db: SqlDb, now = Date.now()): Promise<Route
     [13, 2.93, 104, 5, 'Tired legs, windy.'],
     [6, 3.04, 105, 8, null],
   ];
+  // each run knows the best finish and hill times before it, as a real run would
+  let bestSec = built.summary.route?.finishSec ?? null;
+  const profiles = [built.profile];
   for (const [daysAgo, base, seed, effort, note] of later) {
     const events = toEvents(simulateRun(shape, { speed: hillRunner(base), startMs: now - daysAgo * DAY, seed }).fixes);
     const id = newId();
     await saveRun(db, id, events, { ...SAMPLE_CONFIG, mode: 'route', routeId: route.id, referenceRunId: recId });
-    await completeRun(db, id, computeRunProfile(built.geometry, built.climbs, built.profile, events), route.id);
+    const summary = computeRunProfile(built.geometry, built.climbs, built.profile, events, {
+      routeBestSec: bestSec,
+      climbBests: climbBests(profiles, built.climbs),
+    });
+    await completeRun(db, id, summary, route.id);
+    const finish = summary.route?.finishSec ?? null;
+    if (finish !== null && (bestSec === null || finish < bestSec)) bestSec = finish;
+    if (summary.route?.completed) profiles.push(summary.route.profile);
     await updateRunNotes(db, id, { effort, note });
   }
   return route;

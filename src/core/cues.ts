@@ -13,7 +13,8 @@ export type CueKind =
   | 'routeComplete'
   | 'climbBest'
   | 'autoPaused'
-  | 'autoResumed';
+  | 'autoResumed'
+  | 'kilometre';
 export type CueHaptic = 'success' | 'warning' | 'light' | 'none';
 export interface Cue { kind: CueKind; text: string; haptic: CueHaptic }
 export interface CueOptions {
@@ -21,7 +22,7 @@ export interface CueOptions {
   thresholdSec?: number;
   /** Minimum run time (s) between status-change cues. */
   cooldownSec?: number;
-  /** Announce checkpoint splits. */
+  /** Announce checkpoint splits (and, when recording a new route, each kilometre). */
   checkpoints?: boolean;
   /** Announce upcoming climbs. */
   hills?: boolean;
@@ -42,7 +43,9 @@ const AT_RISK_GAP_SEC = 120;
  *   then a cooldown; the first side reached is noted silently, and a checkpoint cue counts as an update;
  * - hillAhead: once per climb, within 150 m of its start;
  * - offRoute / backOnRoute, gpsLost: once per transition (gpsLost only after GPS was seen);
- * - targetAtRisk: at most once per 120 s; routeComplete: once, replacing the final checkpoint cue.
+ * - targetAtRisk: at most once per 120 s; routeComplete: once, replacing the final checkpoint cue, and
+ *   saying when the finish beats the route's previous best;
+ * - kilometre (recording a new route, which has no checkpoints): each whole kilometre with its split.
  */
 export class CueEngine {
   private readonly threshold: number;
@@ -63,6 +66,7 @@ export class CueEngine {
   private lastClimbIndex: number | null = null;
   private autoPaused = false;
   private completeAnnounced = false;
+  private lastKmAnnounced = 0;
 
   constructor(opts: CueOptions = {}) {
     this.threshold = opts.thresholdSec ?? 5;
@@ -82,7 +86,10 @@ export class CueEngine {
 
     this.autoPause(s, cues);
     this.gps(s, cues);
-    if (!r) return cues;
+    if (!r) {
+      this.kilometre(s, cues);
+      return cues;
+    }
     this.routeComplete(s, cues);
     this.offRoute(r.match, cues);
     const checkpointFired = this.checkpoint(s, cues);
@@ -104,6 +111,14 @@ export class CueEngine {
     );
   }
 
+  /** "Kilometre 3. 5 minutes 12 seconds." — the latest kilometre's split (only the latest after a GPS gap). */
+  private kilometre(s: LiveSnapshot, cues: Cue[]): void {
+    const k = s.lastKm;
+    if (!this.checkpoints || !k || k.km <= this.lastKmAnnounced) return;
+    this.lastKmAnnounced = k.km;
+    cues.push({ kind: 'kilometre', text: `Kilometre ${k.km}. ${spokenDuration(k.splitSec)}.`, haptic: 'light' });
+  }
+
   private gps(s: LiveSnapshot, cues: Cue[]): void {
     if (s.gps.quality !== 'none') {
       this.gpsSeen = true;
@@ -121,7 +136,12 @@ export class CueEngine {
     if (r.lastSplit) this.lastSplitIndex = r.lastSplit.index; // the final split is part of this cue
     const adv = primaryReading(s)?.reading?.advantage;
     const delta = adv === undefined ? '' : ` ${sentence(spokenDelta(adv))}`;
-    cues.push({ kind: 'routeComplete', text: `Route complete in ${spokenDuration(r.finishedSec)}.${delta}`, haptic: 'success' });
+    let best = '';
+    if (r.previousBestSec !== null && r.finishedSec < r.previousBestSec) {
+      const gain = Math.round(r.previousBestSec - r.finishedSec);
+      best = gain > 0 ? ` New best on this route, ${spokenDuration(gain)} faster.` : ' New best on this route.';
+    }
+    cues.push({ kind: 'routeComplete', text: `Route complete in ${spokenDuration(r.finishedSec)}.${delta}${best}`, haptic: 'success' });
   }
 
   private offRoute(match: NonNullable<LiveSnapshot['route']>['match'], cues: Cue[]): void {

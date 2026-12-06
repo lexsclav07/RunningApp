@@ -200,6 +200,19 @@ describe('RunController', () => {
     expect(best!).toBeGreaterThan(30);
   });
 
+  it('knows the route’s best finish so far, for "new best" at the finish', async () => {
+    const routeId = await seedRoute();
+    const baseline = (await listRuns(db, { routeId }))[0];
+    const c = new RunController(deps());
+    await c.startRun({ mode: 'route', routeId, source: 'gps' });
+    await feed(c, secondRun());
+    clock += 5000;
+    const { summary } = await c.finish();
+    expect(summary.route!.previousBestSec).toBeCloseTo(baseline.finishSec!, 6);
+    expect(summary.route!.finishSec!).toBeLessThan(baseline.finishSec!); // 3.1 m/s against 3 m/s
+    expect(calls.some((x) => x.startsWith('cue:') && x.includes('routeComplete'))).toBe(true);
+  });
+
   it('auto-pause from Settings leaves a stop out of the run and survives recovery', async () => {
     await saveSettings(db, { autoPause: true });
     const fixes = simulateRun(ROUTE, { speed: () => 3, startMs: T0 + 500, seed: 6, stops: [{ atSec: 120, durationSec: 60 }] }).fixes;

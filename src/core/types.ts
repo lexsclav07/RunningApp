@@ -3,6 +3,7 @@
  * Units: metres, seconds (float), sec/km. Timestamps (`GpsFix.t`, events) are epoch milliseconds.
  * Advantages are positive when the runner is ahead.
  */
+import type { Effort } from './records';
 
 export interface LatLon { lat: number; lon: number }
 export interface GpsFix {
@@ -64,6 +65,7 @@ export interface SessionConfig {
   route?: { geometry: RouteGeometry; climbs: Climb[] };
   reference?: TimeProfile;            // required when mode = 'route'
   climbBests?: (number | null)[];     // fastest earlier time per route climb (aligned with route.climbs)
+  routeBestSec?: number | null;       // fastest earlier finish on this route, for "new best" at the finish
   autoPause?: boolean;                // leave detected stops out of run time (default off)
   targetFinishSec?: number | null;    // ghost target; null/undefined = no ghost
   negativeSplitPercent?: number;      // ghost pacing (see ghostProfile); default 0 = even
@@ -80,10 +82,14 @@ export interface LiveSnapshot {
   distance: number;                   // filtered GPS distance actually run, m
   paceSecPerKm: number | null;        // smoothed current pace; null when stopped/unknown
   avgPaceSecPerKm: number | null;
+  /** The latest whole kilometre run and its split time (s); null before the first. */
+  lastKm: { km: number; splitSec: number } | null;
   gps: { quality: GpsQuality; accuracy: number | null; lastFixAgeSec: number | null };
   route: null | {
     match: MatchState; progress: number; length: number; remaining: number; offset: number | null;
     finishedSec: number | null;       // run time at route-end crossing
+    /** Fastest earlier finish on this route (SessionConfig.routeBestSec); null if none. */
+    previousBestSec: number | null;
     reliable: boolean;                // onRoute && gps good/fair && last fix ≤ 5 s old
     baseline: ComparisonReading | null;
     ghost: (ComparisonReading & { targetFinishSec: number }) | null;
@@ -104,6 +110,10 @@ export interface RunSummary {
   pauses: { start: number; end: number }[];
   /** Run time left out by auto-pause, s (absent in summaries saved before v1.1). */
   autoPausedSec?: number;
+  /** Time (s) of each whole kilometre (absent in summaries saved before v1.2). */
+  kmSplits?: number[];
+  /** Fastest time over each record distance within this run (absent before v1.2). */
+  bestEfforts?: Effort[];
   gps: { fixes: number; accepted: number; meanAccuracy: number | null; poorFraction: number; gaps: number; longestGapSec: number };
   elevation: { gain: number; loss: number } | null;
   route: null | {
@@ -111,6 +121,7 @@ export interface RunSummary {
     profile: TimeProfile;                       // progress vs run time; usable as a future reference only if completed
     splits: SplitResult[];
     climbs?: ClimbResult[];                     // climbs timed in this run (absent in summaries saved before v1.1)
+    previousBestSec?: number | null;            // fastest finish on the route before this run (absent before v1.2)
     baselineFinalAdvantage: number | null; ghostFinalAdvantage: number | null;
     baselineSeries: { d: number; advantage: number }[];   // ≤ 200 points, for charts
     ghostSeries: { d: number; advantage: number }[];
