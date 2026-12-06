@@ -70,6 +70,8 @@ export interface StartRunOptions {
   routeId?: string;
   /** Ghost target finish time (s); undefined = use the route's saved target; null = no ghost. */
   targetFinishSec?: number | null;
+  /** Ghost negative split (%); undefined = the route's saved target pacing. */
+  negativeSplitPercent?: number;
   primary?: PrimaryComparison;
   source?: RunSource;
 }
@@ -165,6 +167,7 @@ export class RunController {
           routeId: route.id,
           referenceRunId: route.referenceRunId,
           targetFinishSec: target,
+          negativeSplitPercent: target !== null ? (opts.negativeSplitPercent ?? route.target?.negativeSplitPercent ?? 0) : 0,
           primary: opts.primary ?? (target !== null ? settings.defaultPrimary : 'baseline'),
         };
       }
@@ -316,6 +319,7 @@ export class RunController {
         climbBests: climbBests(profiles, route.climbs),
         autoPause,
         targetFinishSec: p.targetFinishSec,
+        negativeSplitPercent: p.negativeSplitPercent ?? 0,
         primary: p.primary,
         checkpointInterval: p.checkpointInterval ?? autoCheckpointInterval(route.geometry.length),
       },

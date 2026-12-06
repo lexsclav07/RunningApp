@@ -47,6 +47,8 @@ export interface PersistedRunConfig {
   source: RunSource;
   /** Stops left out of run time (absent on runs recorded before auto-pause existed = off). */
   autoPause?: boolean;
+  /** Ghost negative split (%), see ghostProfile; absent = even. */
+  negativeSplitPercent?: number;
 }
 
 export type RunStatus = 'active' | 'completed';

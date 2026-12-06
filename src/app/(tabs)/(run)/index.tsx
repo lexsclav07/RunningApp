@@ -18,6 +18,13 @@ type Mode = 'route' | 'record';
 
 const GPS_TEXT = { good: 'Ready', fair: 'Fair', poor: 'Weak', none: 'Searching…' } as const;
 
+/** "The ghost runs your reference 30 s faster, …" in words for the Ghost section footer. */
+function ghostFooter(fasterSec: number, negativeSplitPercent: number): string {
+  const by = formatDelta(Math.abs(fasterSec)).replace('+', '');
+  const pacing = negativeSplitPercent > 0 ? `, starting slower and finishing faster (${negativeSplitPercent}% negative split)` : '';
+  return `The ghost runs your reference ${by} ${fasterSec >= 0 ? 'faster' : 'slower'}${pacing}, keeping its pacing on the hills.`;
+}
+
 export default function RunSetup() {
   const run = useRun();
   const { data: routes } = useRoutes();
@@ -122,7 +129,7 @@ export default function RunSetup() {
             header="Ghost"
             footer={
               targetSec !== null && refFinish !== null
-                ? `The ghost runs your reference ${formatDelta(refFinish - targetSec).replace('+', '')} faster, keeping its pacing on the hills.`
+                ? ghostFooter(refFinish - targetSec, route.target?.negativeSplitPercent ?? 0)
                 : 'Set a target finish time to race a ghost of your reference run.'
             }
           >

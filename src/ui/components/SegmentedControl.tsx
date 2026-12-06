@@ -5,14 +5,14 @@ import { useTheme } from '../use-theme';
 import { Text } from './Text';
 
 /** iOS-style segmented control. */
-export function SegmentedControl<T extends string>({
+export function SegmentedControl<T extends string | number>({
   options,
   value,
   onChange,
   forceDark,
   accessibilityLabel,
 }: {
-  options: { value: T; label: string }[];
+  options: { value: T; label: string; accessibilityLabel?: string }[];
   value: T;
   onChange: (v: T) => void;
   forceDark?: boolean;
@@ -25,11 +25,11 @@ export function SegmentedControl<T extends string>({
         const selected = o.value === value;
         return (
           <Pressable
-            key={o.value}
+            key={String(o.value)}
             onPress={() => onChange(o.value)}
             accessibilityRole="tab"
             accessibilityState={{ selected }}
-            accessibilityLabel={o.label}
+            accessibilityLabel={o.accessibilityLabel ?? o.label}
             style={[
               styles.segment,
               selected && [styles.selected, { backgroundColor: dark ? colors.surfaceElevated : colors.surface }],

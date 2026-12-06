@@ -92,6 +92,7 @@ export default function RouteDetail() {
         />
         <ListRow
           title="Ghost Target"
+          subtitle={target !== null && route.target?.negativeSplitPercent ? `${route.target.negativeSplitPercent}% negative split` : undefined}
           value={target !== null ? formatClock(target) : 'None'}
           numericValue
           onPress={() => router.push({ pathname: '/target', params: { routeId: route.id } })}

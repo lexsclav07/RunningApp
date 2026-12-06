@@ -13,7 +13,8 @@
  *   distance anchor, the pace estimator and the matcher's motion model.
  * - Route mode: comparisons (baseline, ghost, splits, required pace, projection) are computed only on
  *   fixes the matcher placed on the route, and held otherwise. The ghost is the reference scaled to the
- *   target finish; splits and projections use the ghost when there is a target, else the reference.
+ *   target finish (optionally with a negative split, see ghostProfile); splits and projections use the
+ *   ghost when there is a target, else the reference.
  * - The route finishes on the first matched fix with atFinish. Its time is extrapolated to the end:
  *   finishedSec = runSec + clamp((length − progress) / max(v, 1), 0, 10), where v (m/s) is the progress
  *   speed over the trailing 10 s of run time. Every route value then freezes there (a finish tapped
@@ -29,7 +30,7 @@ import { assessElevation, gainLoss, smoothElevation, upcomingClimb, usableAltitu
 import { classifyFix } from './filter';
 import { DEFAULT_MATCHER_OPTIONS, RouteMatcher } from './matcher';
 import { MOVING_SPEED, PaceEstimator } from './pace';
-import { makeProfile, scaleProfile } from './profile';
+import { ghostProfile, makeProfile } from './profile';
 import { PerformanceTracker, projectFinish, requiredPace } from './projection';
 import { RunClock } from './run-clock';
 import { buildCheckpoints, checkpointInterval, SplitTracker } from './splits';
@@ -458,7 +459,7 @@ function createRouteRun(config: SessionConfig): RouteRun {
   const length = route.geometry.length;
   if (!(length > 0)) throw new RangeError('RunSession: the route has no length');
   const targetFinishSec = config.targetFinishSec ?? null;
-  const ghost = targetFinishSec !== null ? scaleProfile(reference, targetFinishSec) : null;
+  const ghost = targetFinishSec !== null ? ghostProfile(reference, targetFinishSec, config.negativeSplitPercent ?? 0) : null;
   const target = ghost ?? reference;
   const interval = config.checkpointInterval ?? checkpointInterval(length);
   const matcher = new RouteMatcher(route.geometry);

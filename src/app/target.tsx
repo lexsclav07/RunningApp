@@ -2,12 +2,14 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { formatClock, formatPace, resolveTargetFinish, type TargetSpec } from '@/core';
+import { finishTime, formatClock, formatPace, ghostProfile, resolveTargetFinish, timeAt, type TargetSpec } from '@/core';
 import { setTarget } from '@/data';
 import { useMutation, useRoute, useRunRecord } from '@/state/data-store';
 import { Button, Icon, ListRow, ListSection, Screen, SegmentedControl, Text, fonts, numeric, space, useTheme } from '@/ui';
 
 type Kind = 'none' | TargetSpec['kind'];
+/** Negative split choices (%); 0 = even pacing. */
+type Split = 0 | 2 | 4 | 6;
 
 function Stepper({ value, onMinus, onPlus, label }: { value: string; onMinus: () => void; onPlus: () => void; label: string }) {
   const { colors } = useTheme();
@@ -32,6 +34,11 @@ function Stepper({ value, onMinus, onPlus, label }: { value: string; onMinus: ()
   );
 }
 
+function nearestSplit(pct: number): Split {
+  const options: Split[] = [0, 2, 4, 6];
+  return options.reduce((best, o) => (Math.abs(o - pct) < Math.abs(best - pct) ? o : best), 0 as Split);
+}
+
 export default function TargetSheet() {
   const { routeId } = useLocalSearchParams<{ routeId: string }>();
   const { data: route } = useRoute(routeId);
@@ -44,6 +51,7 @@ export default function TargetSheet() {
   const [finish, setFinish] = useState<number | null>(null);
   const [seconds, setSeconds] = useState<number | null>(null);
   const [percent, setPercent] = useState<number | null>(null);
+  const [split, setSplit] = useState<Split | null>(null);
 
   if (!route || refFinish === null) return <Screen>{null}</Screen>;
 
@@ -51,11 +59,17 @@ export default function TargetSheet() {
   const fin = finish ?? (initial?.kind === 'finishTime' ? initial.seconds : Math.round(refFinish - 30));
   const sec = seconds ?? (initial?.kind === 'improvementSeconds' ? initial.seconds : 30);
   const pct = percent ?? (initial?.kind === 'improvementPercent' ? initial.percent : 2);
+  const neg: Split = split ?? nearestSplit(initial?.negativeSplitPercent ?? 0);
 
-  const spec: TargetSpec | null =
+  const base: TargetSpec | null =
     k === 'none' ? null : k === 'finishTime' ? { kind: k, seconds: fin } : k === 'improvementSeconds' ? { kind: k, seconds: sec } : { kind: k, percent: pct };
+  const spec: TargetSpec | null = base && neg > 0 ? { ...base, negativeSplitPercent: neg } : base;
   const target = spec ? resolveTargetFinish(refFinish, spec) : null;
   const diff = target !== null ? refFinish - target : 0;
+  // the ghost's halves, from the reference run's own pacing
+  const refProfile = reference?.summary?.route?.profile ?? null;
+  const ghost = target !== null && refProfile && finishTime(refProfile) > 0 ? ghostProfile(refProfile, target, neg) : null;
+  const firstHalf = ghost ? timeAt(ghost, route.geometry.length / 2) : null;
 
   const save = async () => {
     await mutate((db) => setTarget(db, route.id, spec, spec ? route.comparisonMode : 'baseline'));
@@ -89,14 +103,41 @@ export default function TargetSheet() {
       ) : null}
 
       {target !== null ? (
-        <ListSection
-          header="Ghost"
-          footer="The ghost keeps your reference run's pacing, slower on the hills, faster on the flat, scaled evenly to finish at the target."
-        >
-          <ListRow title="Target Finish" value={formatClock(target)} numericValue />
-          <ListRow title={diff >= 0 ? 'Faster Than Reference' : 'Slower Than Reference'} value={`${Math.round(Math.abs(diff))} s`} numericValue />
-          <ListRow title="Average Pace" value={`${formatPace((target / route.geometry.length) * 1000)} /km`} numericValue />
-        </ListSection>
+        <>
+          <ListSection
+            header="Pacing"
+            footer={
+              neg > 0
+                ? `Negative split: the ghost starts a little slower and finishes faster, its second half about ${neg}% quicker than its first. It still keeps your reference run’s pacing on the hills.`
+                : 'Even: the ghost keeps your reference run’s pacing, slower on the hills, faster on the flat, scaled evenly to finish at the target.'
+            }
+          >
+            <View style={styles.segmentInset}>
+              <SegmentedControl<Split>
+                accessibilityLabel="Ghost pacing"
+                value={neg}
+                onChange={setSplit}
+                options={[
+                  { value: 0, label: 'Even' },
+                  { value: 2, label: '2% Neg.', accessibilityLabel: '2 percent negative split' },
+                  { value: 4, label: '4% Neg.', accessibilityLabel: '4 percent negative split' },
+                  { value: 6, label: '6% Neg.', accessibilityLabel: '6 percent negative split' },
+                ]}
+              />
+            </View>
+          </ListSection>
+          <ListSection header="Ghost">
+            <ListRow title="Target Finish" value={formatClock(target)} numericValue />
+            <ListRow title={diff >= 0 ? 'Faster Than Reference' : 'Slower Than Reference'} value={`${Math.round(Math.abs(diff))} s`} numericValue />
+            <ListRow title="Average Pace" value={`${formatPace((target / route.geometry.length) * 1000)} /km`} numericValue />
+            {firstHalf !== null ? (
+              <>
+                <ListRow title="First Half" value={formatClock(firstHalf)} numericValue />
+                <ListRow title="Second Half" value={formatClock(target - firstHalf)} numericValue />
+              </>
+            ) : null}
+          </ListSection>
+        </>
       ) : (
         <Text variant="footnote" color="secondaryLabel" style={styles.note}>
           Without a target you’ll be compared with your reference run only.
@@ -111,6 +152,7 @@ export default function TargetSheet() {
 
 const styles = StyleSheet.create({
   segment: { marginHorizontal: space.l, marginBottom: space.xxl },
+  segmentInset: { padding: space.s },
   stepper: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.xxl, marginBottom: space.xxl },
   step: { width: 52, height: 52, borderRadius: 26, alignItems: 'center', justifyContent: 'center' },
   big: { fontFamily: fonts.rounded, fontSize: 44, fontWeight: '600', minWidth: 150, textAlign: 'center' },

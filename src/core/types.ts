@@ -36,10 +36,14 @@ export interface ClimbResult {
 }
 export type MatchState = 'acquiring' | 'onRoute' | 'offRoute' | 'lost';
 export interface MatchResult { state: MatchState; progress: number; offset: number | null; atFinish: boolean }
-export type TargetSpec =
+export type TargetSpec = (
   | { kind: 'finishTime'; seconds: number }
   | { kind: 'improvementSeconds'; seconds: number }
-  | { kind: 'improvementPercent'; percent: number };
+  | { kind: 'improvementPercent'; percent: number }
+) & {
+  /** Ghost pacing: the second half this much (%) faster than the first, relative to the reference. 0/absent = even. */
+  negativeSplitPercent?: number;
+};
 export type ComparisonMode = 'baseline' | 'ghost' | 'both';
 export type PrimaryComparison = 'ghost' | 'baseline';
 export type AdvantageStatus = 'ahead' | 'behind' | 'onTarget';
@@ -62,6 +66,7 @@ export interface SessionConfig {
   climbBests?: (number | null)[];     // fastest earlier time per route climb (aligned with route.climbs)
   autoPause?: boolean;                // leave detected stops out of run time (default off)
   targetFinishSec?: number | null;    // ghost target; null/undefined = no ghost
+  negativeSplitPercent?: number;      // ghost pacing (see ghostProfile); default 0 = even
   primary?: PrimaryComparison;        // default: 'ghost' if target else 'baseline'
   checkpointInterval?: number;        // default checkpointInterval(route length)
 }

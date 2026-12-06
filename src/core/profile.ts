@@ -124,6 +124,32 @@ export function scaleProfile(p: TimeProfile, targetFinishSec: number): TimeProfi
   return { d: [...p.d], t };
 }
 
+/** Largest negative split (%) a ghost can be given. */
+export const MAX_NEGATIVE_SPLIT = 10;
+
+/**
+ * Ghost target profile with an optional negative split. With `negativeSplitPercent` 0 it is
+ * `scaleProfile`. Otherwise the reference's pacing is first tilted so the ghost starts slower and finishes
+ * faster: each segment's duration is weighted by w(x) = 1 + a(1 − 2x) at its midpoint x (fraction of the
+ * route). `a` is chosen so that an evenly paced reference ends up with its second half `negativeSplitPercent`
+ * faster than its first, since (1 + a/2) / (1 − a/2) = 1 + percent/100. The tilted profile is then scaled to
+ * finish at `targetFinishSec`. Hills stay slower than the flat around them, because the tilt changes pace
+ * only gradually along the route. The percent is capped at `MAX_NEGATIVE_SPLIT`.
+ */
+export function ghostProfile(p: TimeProfile, targetFinishSec: number, negativeSplitPercent = 0): TimeProfile {
+  if (!(negativeSplitPercent > 0)) return scaleProfile(p, targetFinishSec);
+  const s = Math.min(negativeSplitPercent, MAX_NEGATIVE_SPLIT) / 100;
+  const a = (2 * s) / (2 + s);
+  const length = p.d[p.d.length - 1];
+  if (!(length > 0)) throw new RangeError('ghostProfile: reference has no length');
+  const t = [p.t[0]];
+  for (let i = 1; i < p.d.length; i++) {
+    const x = (p.d[i - 1] + p.d[i]) / 2 / length;
+    t.push(t[i - 1] + (p.t[i] - p.t[i - 1]) * (1 + a * (1 - 2 * x)));
+  }
+  return scaleProfile({ d: p.d, t }, targetFinishSec);
+}
+
 /** Target finish time (s) from a target spec; e.g. improvementPercent 2 → reference × 0.98. */
 export function resolveTargetFinish(referenceFinishSec: number, spec: TargetSpec): number {
   let target: number;

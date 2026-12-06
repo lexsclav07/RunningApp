@@ -16,6 +16,7 @@ import {
   getRunEvents,
   listRuns,
   saveSettings,
+  setTarget,
   type SqlDb,
 } from '@/data';
 import { openNodeDb } from '@/data/testing/node-sqlite';
@@ -213,6 +214,29 @@ describe('RunController', () => {
     const { runId, summary } = await b.finish();
     expect(summary.autoPausedSec).toBeGreaterThan(50);
     expect((await getRun(db, runId))?.config.autoPause).toBe(true);
+  });
+
+  it('uses the route’s negative-split ghost and keeps it through recovery', async () => {
+    const routeId = await seedRoute();
+    await setTarget(db, routeId, { kind: 'improvementSeconds', seconds: 20, negativeSplitPercent: 4 }, 'both');
+    const fixes = secondRun();
+    const a = new RunController(deps());
+    await a.startRun({ mode: 'route', routeId, source: 'gps' });
+    expect((await getRun(db, a.getSnapshot().runId!))?.config.negativeSplitPercent).toBe(4);
+    await feed(a, fixes.slice(0, 200));
+    const b = new RunController(deps());
+    expect(await b.recover()).toBe(true);
+    expect(b.getSnapshot().snapshot!.route!.ghost!.advantage).toBeCloseTo(a.getSnapshot().snapshot!.route!.ghost!.advantage, 6);
+
+    // the same run against an even ghost is less far ahead early on (the negative-split ghost starts slower)
+    const ahead = b.getSnapshot().snapshot!.route!.ghost!.advantage;
+    await b.discard();
+    await setTarget(db, routeId, { kind: 'improvementSeconds', seconds: 20 }, 'both');
+    clock = T0;
+    const even = new RunController(deps());
+    await even.startRun({ mode: 'route', routeId, source: 'gps' });
+    await feed(even, fixes.slice(0, 200));
+    expect(ahead).toBeGreaterThan(even.getSnapshot().snapshot!.route!.ghost!.advantage + 1);
   });
 
   it('refuses to start a second run', async () => {
