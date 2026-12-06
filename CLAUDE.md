@@ -42,6 +42,8 @@ The layers depend on each other in this order only: `src/core` ‚Üê `src/data` ‚Ü
   - It's platform-free and tested with fakes. `controller-instance.ts` wires it to device services.
   - `data-store.tsx` provides query hooks that refetch on `emitDataChanged()`.
   - `pending-start.ts` hands a run waiting for its countdown from the Run tab to `live.tsx`, which counts down and then starts it in place.
+  - `start-link.ts`: `ghostpace://start` links (Shortcuts, Action button). `src/app/+native-intent.tsx` catches them before navigation and leaves a request that the Run tab acts on.
+  - `opponent.ts`: which earlier run a route run races (reference, best, last); it's stored as the run's `referenceRunId`.
 - **`src/services`: device integrations.**
   - `location-task.ts` defines the background location task at module scope. It must stay the first import of `src/app/_layout.tsx`, because iOS can relaunch the app in the background straight into that task.
   - The Live Activity uses platform files: `live-activity.ios.ts` (expo-widgets) and a no-op `live-activity.ts`.

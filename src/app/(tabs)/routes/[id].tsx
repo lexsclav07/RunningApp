@@ -1,5 +1,5 @@
 import { Stack, router, useLocalSearchParams } from 'expo-router';
-import { Alert, Platform, StyleSheet, View } from 'react-native';
+import { Alert, Platform, Share, StyleSheet, View } from 'react-native';
 
 import { formatClock, formatDistance, resolveTargetFinish } from '@/core';
 import { deleteRoute, duplicateRoute, renameRoute } from '@/data';
@@ -7,6 +7,7 @@ import { ElevationProfile, RouteShape } from '@/features/charts/Charts';
 import { shareRouteGpx } from '@/services/export';
 import { useMutation, useRoute, useRuns } from '@/state/data-store';
 import { selectRoute } from '@/state/selection';
+import { startLinkFor } from '@/state/start-link';
 import { Button, ListRow, ListSection, Screen, space } from '@/ui';
 import { formatDayTime } from '@/ui/dates';
 
@@ -45,6 +46,18 @@ export default function RouteDetail() {
     ]);
   const exportGpx = () =>
     void mutate((db) => shareRouteGpx(db, route)).catch((e: unknown) => Alert.alert('Export Failed', e instanceof Error ? e.message : String(e)));
+  // a link that starts this route from the Shortcuts app, a Home Screen icon or the Action button
+  const addToShortcuts = () => {
+    const link = startLinkFor(route.name);
+    Alert.alert(
+      'Start This Route from Shortcuts',
+      `In the Shortcuts app, make a shortcut with the “Open URLs” action and this link:\n\n${link}\n\nRun it from the Action button, a Home Screen icon or Siri to start a run here, with your countdown. If you rename the route, update the link.`,
+      [
+        { text: 'Done', style: 'cancel' },
+        { text: 'Share Link…', onPress: () => void Share.share({ message: link }) },
+      ],
+    );
+  };
 
   return (
     <Screen>
@@ -129,6 +142,7 @@ export default function RouteDetail() {
         {Platform.OS === 'ios' ? <ListRow icon="pencil" title="Rename" onPress={rename} chevron={false} accent /> : null}
         <ListRow icon="plus.square.on.square" title="Duplicate" onPress={() => void duplicate()} chevron={false} accent />
         <ListRow icon="square.and.arrow.up" title="Export GPX" onPress={exportGpx} chevron={false} accent />
+        <ListRow icon="square.2.layers.3d" title="Add to Shortcuts…" onPress={addToShortcuts} chevron={false} accent />
         <ListRow icon="trash" title="Delete Route" onPress={remove} chevron={false} destructive />
       </ListSection>
     </Screen>

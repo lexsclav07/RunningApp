@@ -1,5 +1,5 @@
 import { router } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useEffect, useEffectEvent, useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
 
 import { formatClock, formatDelta, formatDistance, resolveTargetFinish, type ComparisonMode } from '@/core';
@@ -11,6 +11,8 @@ import { runController } from '@/state/controller-instance';
 import { useMutation, useRoute, useRoutes, useRunRecord, useRuns, useSettings } from '@/state/data-store';
 import { OPPONENT_LABEL, opponentRunId, type Opponent } from '@/state/opponent';
 import { setPendingStart } from '@/state/pending-start';
+import type { StartRunOptions } from '@/state/run-controller';
+import { resolveStartRequest, takeStartRequest, useStartRequest, type StartRequest } from '@/state/start-link';
 import { selectRoute, useSelectedRouteId } from '@/state/selection';
 import { useRun } from '@/state/use-run';
 import { Button, ListRow, ListSection, Screen, SegmentedControl, Text, space } from '@/ui';
@@ -60,12 +62,16 @@ export default function RunSetup() {
   const targetSec = route?.target && refFinish !== null ? resolveTargetFinish(refFinish, route.target) : null;
   const compare: ComparisonMode = targetSec === null ? 'baseline' : (route?.comparisonMode ?? 'both');
 
-  async function start(simulated: boolean) {
+  /** Starts a run as set up on screen, or `link`'s run (from a Shortcuts / Action button link). */
+  async function start(simulated: boolean, link?: { opts: Omit<StartRunOptions, 'source'>; title: string }) {
     if (starting) return;
     setStarting(true);
     try {
       // the controller applies the route's target and comparison, against the chosen run
-      const opts = effectiveMode === 'route' && route ? { mode: 'route' as const, routeId: route.id, opponent: racing } : { mode: 'record' as const };
+      const opts =
+        link?.opts ??
+        (effectiveMode === 'route' && route ? { mode: 'route' as const, routeId: route.id, opponent: racing } : { mode: 'record' as const });
+      const title = link?.title ?? (effectiveMode === 'route' && route ? route.name : 'New Route');
       // permission prompts come before the countdown, never during it
       if (!simulated && !(await ensureRunPermissions())) return;
       const points = route && effectiveMode === 'route' ? route.geometry.points : sampleRouteShape();
@@ -76,7 +82,7 @@ export default function RunSetup() {
       const countdownSec = settings?.countdownSec ?? 0;
       if (countdownSec > 0) {
         // the run screen counts down, then starts the run in place
-        setPendingStart({ begin, countdownSec, title: effectiveMode === 'route' && route ? route.name : 'New Route' });
+        setPendingStart({ begin, countdownSec, title });
       } else {
         await begin();
       }
@@ -87,6 +93,35 @@ export default function RunSetup() {
       setStarting(false);
     }
   }
+
+  // a start link (Shortcuts, Action button): start that run once routes and settings are loaded
+  const request = useStartRequest();
+  const onStartLink = useEffectEvent(async (req: StartRequest, list: { id: string; name: string }[]) => {
+    // an interrupted run comes first: the app reopens it at launch; later links show it
+    if (await runController.recover()) {
+      if (!req.initial) router.push('/live');
+      return;
+    }
+    const target = resolveStartRequest(list, req, selectedId);
+    if ('error' in target) {
+      Alert.alert('Can’t Start Run', target.error);
+      return;
+    }
+    if (target.mode === 'route') {
+      selectRoute(target.routeId);
+      setMode('route');
+      await start(false, { opts: { mode: 'route', routeId: target.routeId }, title: target.title });
+    } else {
+      setMode('record');
+      await start(false, { opts: { mode: 'record' }, title: target.title });
+    }
+  });
+  useEffect(() => {
+    if (!request || !routes || !settings) return;
+    const req = takeStartRequest();
+    // after this render, as a response to the link (an external event), not during the effect
+    if (req) void Promise.resolve().then(() => onStartLink(req, routes));
+  }, [request, routes, settings]);
 
   const setCompare = (m: ComparisonMode) => route && mutate((db) => setTarget(db, route.id, route.target, m));
 

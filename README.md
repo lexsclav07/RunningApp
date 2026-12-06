@@ -25,10 +25,12 @@ Everything works offline and stays on the phone. There is no account, server or 
 | Kilometre splits spoken while recording a new route; "New best on this route" at the finish | Implemented and tested on simulated runs |
 | Auto-pause at stops (optional, off by default) | Implemented and tested on simulated stops; **check at a real traffic light** |
 | After-run map coloured by ahead/behind (Apple Maps) | Implemented; map tiles need a connection; **check on device** |
+| Race your best or last run; race plan per kilometre; choose which cues you hear | Implemented and tested |
+| Start a run from Shortcuts, Siri or the Action button (`ghostpace://start`) | Link handling tested; **check on device** |
 | GPX and JSON backup export, restore from a backup file | Implemented; restore tested in the data layer, **file picker needs a device** |
 | Apple Watch, Android | Out of scope for v1 (the engine has no UI dependencies, so they can be added later) |
 
-Automated checks: `npm test` (383 tests, including the brief's acceptance criteria 1–16), `npm run typecheck`, `npm run lint`, and `npx expo export --platform ios`, which compiles the iOS bundle.
+Automated checks: `npm test` (397 tests, including the brief's acceptance criteria 1–16), `npm run typecheck`, `npm run lint`, and `npx expo export --platform ios`, which compiles the iOS bundle.
 
 ## Put it on your iPhone without a Mac
 
@@ -77,6 +79,17 @@ Things that can't be verified without the device:
 8. A run's map in its summary: the coloured stretches should match where you gained and lost time.
 9. The countdown: you should hear "3, 2, 1, Go" and feel a tap on each count, and the run should start at Go.
 10. Backups: Export Backup, save the file to Files, then Restore from Backup… and pick it. It should report "Nothing new to add".
+11. A Shortcuts link (below): run it with the app closed and with it open; the countdown should start on the right route.
+
+## Start a run from Shortcuts or the Action button
+
+Each route's page has **Add to Shortcuts…**, which gives you a link like `ghostpace://start?route=Riverside%20Loop`. In the Shortcuts app, create a shortcut with the **Open URLs** action and that link. Then run it from the Action button (Settings › Action Button › Shortcut), a Home Screen icon or Siri. The run starts with your countdown.
+
+- `ghostpace://start`: your most recently used route, or a new recording if you have none
+- `ghostpace://start?route=<name>`: that route (by name, ignoring case)
+- `ghostpace://start?mode=record`: record a new route
+
+If a run is already in progress, the link opens it instead of starting another.
 
 ## Development
 
