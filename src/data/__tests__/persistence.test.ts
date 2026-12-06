@@ -31,8 +31,11 @@ import {
   listRuns,
   migrate,
   replaceBaseline,
+  BackupError,
   NOTE_MAX_LENGTH,
   SCHEMA_VERSION,
+  importBackup,
+  parseBackup,
   saveSettings,
   setReferenceRun,
   updateRunNotes,
@@ -260,5 +263,81 @@ describe('effort and notes', () => {
     expect(await getRun(db, copy.baselineRunId)).toMatchObject({ effort: 3, note: 'Easy morning.' });
     const backup = await exportBackup(db);
     expect(backup.runs.find((r) => r.id === 'rec-1')).toMatchObject({ effort: 3, note: 'Easy morning.' });
+  });
+});
+
+describe('restoring a backup', () => {
+  /** A route with its recording and a second, rated run; returns the backup as file text. */
+  async function backupText(): Promise<{ text: string; routeId: string }> {
+    const { route, built } = await saveRecordedRoute(recording(14));
+    const events = recording(15, 3.1);
+    await createActiveRun(db, { id: 'run-2', startedAt: (events[0] as { t: number }).t + 86_400_000, config: { ...RECORD, mode: 'route', routeId: route.id, referenceRunId: 'rec-1' } });
+    await appendEvents(db, 'run-2', events);
+    await completeRun(db, 'run-2', RunSession.replay({ mode: 'route', route: { geometry: built.geometry, climbs: built.climbs }, reference: built.profile }, events).summary(), route.id);
+    await updateRunNotes(db, 'run-2', { effort: 6, note: 'Hot day.' });
+    return { text: JSON.stringify(await exportBackup(db)), routeId: route.id };
+  }
+
+  async function otherDb(): Promise<SqlDb> {
+    return openNodeDb(join(dir, `other-${Math.random()}.db`));
+  }
+
+  it('brings back every route and run exactly, with raw events, effort and notes', async () => {
+    const { text, routeId } = await backupText();
+    const fresh = await otherDb();
+    const result = await importBackup(fresh, parseBackup(text));
+    expect(result).toEqual({ routes: 1, runs: 2, alreadyHere: 0, incomplete: 0 });
+    expect(await getRoute(fresh, routeId)).toEqual(await getRoute(db, routeId));
+    expect(await listRuns(fresh)).toEqual(await listRuns(db));
+    expect(await getRunEvents(fresh, 'run-2')).toEqual(await getRunEvents(db, 'run-2'));
+    expect(await listRoutes(fresh)).toEqual(await listRoutes(db));
+    await fresh.closeAsync();
+  });
+
+  it('only adds: restoring twice changes nothing, and runs already here are kept', async () => {
+    const { text } = await backupText();
+    const fresh = await otherDb();
+    await importBackup(fresh, parseBackup(text));
+    await updateRunNotes(fresh, 'run-2', { note: 'Edited after restoring.' });
+    expect(await importBackup(fresh, parseBackup(text))).toEqual({ routes: 0, runs: 0, alreadyHere: 3, incomplete: 0 });
+    expect((await getRun(fresh, 'run-2'))?.note).toBe('Edited after restoring.');
+    // onto the original phone, which already has everything
+    expect(await importBackup(db, parseBackup(text))).toMatchObject({ routes: 0, runs: 0, alreadyHere: 3 });
+    await fresh.closeAsync();
+  });
+
+  it('leaves out a route whose baseline run is in neither the backup nor the phone', async () => {
+    const { text } = await backupText();
+    const data = JSON.parse(text);
+    data.runs = data.runs.filter((r: { id: string }) => r.id !== 'rec-1');
+    const fresh = await otherDb();
+    expect(await importBackup(fresh, parseBackup(JSON.stringify(data)))).toEqual({ routes: 0, runs: 1, alreadyHere: 0, incomplete: 1 });
+    await fresh.closeAsync();
+  });
+
+  it('is all or nothing', async () => {
+    const { text } = await backupText();
+    const fresh = await otherDb();
+    let writes = 0;
+    const failing: SqlDb = {
+      ...fresh,
+      runAsync: (sql, params) => (++writes === 500 ? Promise.reject(new Error('disk full')) : fresh.runAsync(sql, params)),
+    };
+    await expect(importBackup(failing, parseBackup(text))).rejects.toThrow('disk full');
+    expect(await listRuns(fresh)).toEqual([]);
+    expect(await db.getFirstAsync('SELECT 1 AS ok')).toEqual({ ok: 1 });
+    expect(await fresh.getFirstAsync<{ n: number }>('SELECT COUNT(*) AS n FROM run_fixes')).toEqual({ n: 0 });
+    await fresh.closeAsync();
+  });
+
+  it('refuses files that are not backups, damaged, or from a newer version', async () => {
+    const { text } = await backupText();
+    expect(() => parseBackup('not json')).toThrow(BackupError);
+    expect(() => parseBackup('{"hello": 1}')).toThrow(/isn’t a Ghost Pace backup/);
+    expect(() => parseBackup(JSON.stringify({ ...JSON.parse(text), version: 2 }))).toThrow(/newer version/);
+    const damaged = JSON.parse(text);
+    damaged.runs[0].events[3] = { type: 'fix', fix: { t: 'soon' } };
+    expect(() => parseBackup(JSON.stringify(damaged))).toThrow(/damaged/);
+    expect(parseBackup(text).runs).toHaveLength(2);
   });
 });

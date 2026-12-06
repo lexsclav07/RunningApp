@@ -84,19 +84,47 @@ export async function appendEvents(db: SqlDb, runId: string, events: readonly Se
       `SELECT MAX(seq) AS last FROM (SELECT seq FROM run_fixes WHERE run_id = ? UNION ALL SELECT seq FROM run_markers WHERE run_id = ?)`,
       [runId, runId],
     );
-    let seq = (row?.last ?? -1) + 1;
-    for (const e of events) {
-      if (e.type === 'fix') {
-        const f = e.fix;
-        await db.runAsync(
-          'INSERT INTO run_fixes (run_id, seq, t, lat, lon, h_acc, alt, v_acc, speed, course) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          [runId, seq++, f.t, f.lat, f.lon, f.hAcc, f.alt, f.vAcc, f.speed, f.course],
-        );
-      } else {
-        await db.runAsync('INSERT INTO run_markers (run_id, seq, type, t) VALUES (?, ?, ?, ?)', [runId, seq++, e.type, e.t]);
-      }
-    }
+    await insertEvents(db, runId, events, (row?.last ?? -1) + 1);
   });
+}
+
+/** Writes events from sequence number `seq` on, outside any transaction of its own. */
+async function insertEvents(db: SqlDb, runId: string, events: readonly SessionEvent[], seq: number): Promise<void> {
+  for (const e of events) {
+    if (e.type === 'fix') {
+      const f = e.fix;
+      await db.runAsync(
+        'INSERT INTO run_fixes (run_id, seq, t, lat, lon, h_acc, alt, v_acc, speed, course) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        [runId, seq++, f.t, f.lat, f.lon, f.hAcc, f.alt, f.vAcc, f.speed, f.course],
+      );
+    } else {
+      await db.runAsync('INSERT INTO run_markers (run_id, seq, type, t) VALUES (?, ?, ?, ?)', [runId, seq++, e.type, e.t]);
+    }
+  }
+}
+
+/**
+ * Inserts a run exactly as given (a restored backup), with its events, under the caller's transaction.
+ * The caller makes sure the id is new.
+ */
+export async function insertRunRecord(db: SqlDb, run: RunRecord, events: readonly SessionEvent[]): Promise<void> {
+  await db.runAsync(`INSERT INTO runs (${RUN_SELECT}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+    run.id,
+    run.routeId,
+    run.mode,
+    run.status,
+    run.source,
+    run.startedAt,
+    run.endedAt,
+    JSON.stringify(run.config),
+    run.summary ? JSON.stringify(run.summary) : null,
+    run.finishSec,
+    run.distance,
+    run.isSample ? 1 : 0,
+    run.effort ?? null,
+    run.note ?? null,
+  ]);
+  await insertEvents(db, run.id, events, 0);
 }
 
 /** All events of a run in the order they were applied. */

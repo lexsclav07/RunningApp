@@ -36,6 +36,7 @@ The layers depend on each other in this order only: `src/core` ‚Üê `src/data` ‚Ü
 - **`src/data`: SQLite.** It works through the `SqlDb` interface: expo-sqlite in the app (`expo-db.ts`), `node:sqlite` in tests (`testing/node-sqlite.ts`). Migrations are keyed to `PRAGMA user_version` in `schema.ts`; append new ones, never edit shipped ones.
   - Runs store raw fixes and markers. Summaries are derived data.
   - A route has an original `baselineRunId`, which only `replaceBaseline` changes, and a separately chosen `referenceRunId`.
+  - Backups (`backup.ts`): `exportBackup` writes every route and completed run with raw events; `parseBackup` checks a file; `importBackup` only adds missing ids, in one transaction.
 - **`src/state`.**
   - `RunController` owns the active run. It applies GPS batches, flushes events to SQLite every 5 s or 10 events, recovers by replay, and drives cues, keep-awake and the Live Activity. Every operation goes through one queue.
   - It's platform-free and tested with fakes. `controller-instance.ts` wires it to device services.

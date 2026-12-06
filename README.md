@@ -21,12 +21,14 @@ Everything works offline and stays on the phone. There is no account, server or 
 | 3-2-1 countdown before a run (Off / 3 s / 5 s) | Implemented and tested; **check the spoken count on device** |
 | Effort rating (1–10) and notes for each run | Implemented and tested |
 | Weekly totals, 8-week distance chart and week streak on History | Implemented and tested |
+| Personal records (fastest 1 km to marathon, longest run), best efforts per run | Implemented and tested |
+| Kilometre splits spoken while recording a new route; "New best on this route" at the finish | Implemented and tested on simulated runs |
 | Auto-pause at stops (optional, off by default) | Implemented and tested on simulated stops; **check at a real traffic light** |
 | After-run map coloured by ahead/behind (Apple Maps) | Implemented; map tiles need a connection; **check on device** |
-| GPX and JSON backup export | Implemented |
+| GPX and JSON backup export, restore from a backup file | Implemented; restore tested in the data layer, **file picker needs a device** |
 | Apple Watch, Android | Out of scope for v1 (the engine has no UI dependencies, so they can be added later) |
 
-Automated checks: `npm test` (365 tests, including the brief's acceptance criteria 1–16), `npm run typecheck`, `npm run lint`, and `npx expo export --platform ios`, which compiles the iOS bundle.
+Automated checks: `npm test` (383 tests, including the brief's acceptance criteria 1–16), `npm run typecheck`, `npm run lint`, and `npx expo export --platform ios`, which compiles the iOS bundle.
 
 ## Put it on your iPhone without a Mac
 
@@ -74,6 +76,7 @@ Things that can't be verified without the device:
 7. Battery use over a 30–60 minute run.
 8. A run's map in its summary: the coloured stretches should match where you gained and lost time.
 9. The countdown: you should hear "3, 2, 1, Go" and feel a tap on each count, and the run should start at Go.
+10. Backups: Export Backup, save the file to Files, then Restore from Backup… and pick it. It should report "Nothing new to add".
 
 ## Development
 

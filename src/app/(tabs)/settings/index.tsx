@@ -4,8 +4,9 @@ import { useCallback, useState } from 'react';
 import { Alert, StyleSheet, Switch, View } from 'react-native';
 
 import type { PrimaryComparison } from '@/core';
-import type { Settings } from '@/data';
+import { importBackup, parseBackup, type BackupV1, type Settings } from '@/data';
 import { hasSampleData, removeSampleData, seedSampleData } from '@/dev/sample-data';
+import { pickBackupText } from '@/services/backup-file';
 import { shareBackup } from '@/services/export';
 import { getPermissionState, openAppSettings, type PermissionLevel } from '@/services/location';
 import { useDb, useMutation, useQuery, useSettings } from '@/state/data-store';
@@ -53,6 +54,43 @@ export default function SettingsScreen() {
     } finally {
       setBusy(false);
     }
+  };
+
+  const restore = async () => {
+    let backup: BackupV1;
+    try {
+      const text = await pickBackupText();
+      if (text === null) return;
+      backup = parseBackup(text);
+    } catch (e) {
+      Alert.alert('Can’t Restore This File', e instanceof Error ? e.message : String(e));
+      return;
+    }
+    const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
+    Alert.alert(
+      'Restore Backup?',
+      `This backup has ${plural(backup.routes.length, 'route')} and ${plural(backup.runs.length, 'run')}. Anything already on this iPhone is kept.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Restore',
+          onPress: async () => {
+            setBusy(true);
+            try {
+              const r = await mutate((d) => importBackup(d, backup));
+              const added = r.routes + r.runs === 0 ? 'Nothing new to add.' : `Added ${plural(r.routes, 'route')} and ${plural(r.runs, 'run')}.`;
+              const kept = r.alreadyHere > 0 ? ` ${r.alreadyHere} already on this iPhone ${r.alreadyHere === 1 ? 'was' : 'were'} kept as ${r.alreadyHere === 1 ? 'it was' : 'they were'}.` : '';
+              const missing = r.incomplete > 0 ? ` ${plural(r.incomplete, 'route')} couldn’t be restored because ${r.incomplete === 1 ? 'its' : 'their'} first run is missing.` : '';
+              Alert.alert('Backup Restored', `${added}${kept}${missing}`);
+            } catch (e) {
+              Alert.alert('Restore Failed', `Nothing was changed. ${e instanceof Error ? e.message : String(e)}`);
+            } finally {
+              setBusy(false);
+            }
+          },
+        },
+      ],
+    );
   };
 
   return (
@@ -136,7 +174,10 @@ export default function SettingsScreen() {
         <ListRow title="Location Access" value={location} onPress={() => void openAppSettings()} />
       </ListSection>
 
-      <ListSection header="Data" footer="Sample data is a simulated route with five simulated runs, marked “Sample”, so you can explore without running.">
+      <ListSection
+        header="Data"
+        footer="A backup holds every route and run with its raw GPS, as one file you can keep in Files or iCloud Drive. Restoring only adds what’s missing. Sample data is a simulated route with five simulated runs, marked “Sample”, so you can explore without running."
+      >
         <ListRow
           icon="square.and.arrow.up"
           title="Export Backup"
@@ -144,6 +185,7 @@ export default function SettingsScreen() {
           chevron={false}
           accent
         />
+        <ListRow icon="arrow.counterclockwise" title="Restore from Backup…" onPress={() => void restore()} chevron={false} accent disabled={busy} />
         <ListRow
           icon={sample ? 'trash' : 'tray.and.arrow.down'}
           title={sample ? 'Remove Sample Data' : 'Load Sample Data'}

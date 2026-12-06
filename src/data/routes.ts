@@ -50,6 +50,24 @@ function routeGain(geometry: RouteGeometry): number | null {
  * Saves a recording as a new route. The recording becomes both the original baseline and the current
  * reference; its stored summary is replaced by `profileSummary` (the run measured against its own route).
  */
+/** Inserts a route exactly as given (a restored backup), under the caller's transaction. The id must be new. */
+export async function insertRouteRecord(db: SqlDb, route: RouteRecord): Promise<void> {
+  await db.runAsync(`INSERT INTO routes (${ROUTE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+    route.id,
+    route.name,
+    route.createdAt,
+    JSON.stringify(route.geometry),
+    JSON.stringify(route.climbs),
+    route.geometry.length,
+    route.elevationGain,
+    route.baselineRunId,
+    route.referenceRunId,
+    route.target ? JSON.stringify(route.target) : null,
+    route.comparisonMode,
+    route.isSample ? 1 : 0,
+  ]);
+}
+
 export async function createRouteFromRun(
   db: SqlDb,
   args: { name: string; runId: string; geometry: RouteGeometry; climbs: Climb[]; profileSummary: RunSummary; isSample?: boolean },
