@@ -2,8 +2,9 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { finishTime, formatClock, formatPace, ghostProfile, resolveTargetFinish, timeAt, type TargetSpec } from '@/core';
+import { finishTime, formatClock, formatDistance, formatPace, ghostProfile, resolveTargetFinish, timeAt, type TargetSpec } from '@/core';
 import { setTarget } from '@/data';
+import { racePlan } from '@/features/run/race-plan';
 import { useMutation, useRoute, useRunRecord } from '@/state/data-store';
 import { Button, Icon, ListRow, ListSection, Screen, SegmentedControl, Text, fonts, numeric, space, useTheme } from '@/ui';
 
@@ -44,6 +45,7 @@ export default function TargetSheet() {
   const { data: route } = useRoute(routeId);
   const { data: reference } = useRunRecord(route?.referenceRunId);
   const mutate = useMutation();
+  const { colors } = useTheme();
   const refFinish = reference?.finishSec ?? null;
 
   const initial = route?.target ?? null;
@@ -70,6 +72,7 @@ export default function TargetSheet() {
   const refProfile = reference?.summary?.route?.profile ?? null;
   const ghost = target !== null && refProfile && finishTime(refProfile) > 0 ? ghostProfile(refProfile, target, neg) : null;
   const firstHalf = ghost ? timeAt(ghost, route.geometry.length / 2) : null;
+  const plan = ghost ? racePlan(route.geometry.length, ghost, route.climbs) : [];
 
   const save = async () => {
     await mutate((db) => setTarget(db, route.id, spec, spec ? route.comparisonMode : 'baseline'));
@@ -137,6 +140,21 @@ export default function TargetSheet() {
               </>
             ) : null}
           </ListSection>
+          {plan.length > 1 ? (
+            <ListSection header="Race Plan" footer="Where the ghost will be along the route, and its pace for each stretch. Climbs are marked.">
+              {plan.map((p, i) => (
+                <ListRow
+                  key={p.d}
+                  icon={i === plan.length - 1 ? 'flag.checkered' : p.climb ? 'mountain.2' : 'figure.run'}
+                  iconColor={p.climb ? colors.behind : colors.secondaryLabel}
+                  title={formatDistance(p.d)}
+                  subtitle={`${formatPace(p.pace)} /km${p.climb ? ' · climb' : ''}${i === plan.length - 1 ? ' · finish' : ''}`}
+                  value={formatClock(p.elapsed)}
+                  numericValue
+                />
+              ))}
+            </ListSection>
+          ) : null}
         </>
       ) : (
         <Text variant="footnote" color="secondaryLabel" style={styles.note}>
