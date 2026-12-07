@@ -32,6 +32,23 @@ Everything works offline and stays on the phone. There is no account, server or 
 
 Automated checks: `npm test` (397 tests, including the brief's acceptance criteria 1–16), `npm run typecheck`, `npm run lint`, and `npx expo export --platform ios`, which compiles the iOS bundle.
 
+## See it in your browser (no Mac or iPhone needed)
+
+EAS can build an iPhone Simulator version of the app in the cloud, and [Appetize](https://appetize.io) runs it in a browser tab. You don't need an Apple Developer membership, because nothing is installed on a phone.
+
+1. Create a free [Expo account](https://expo.dev/signup), then in this folder:
+   ```bash
+   npm install
+   npx eas-cli@latest login
+   npx eas-cli@latest init                 # first time only: links the project to your Expo account
+   npx eas-cli@latest build --profile simulator --platform ios
+   ```
+2. When the build finishes, open the link it prints and download the build (a `.tar.gz` with the app inside).
+3. Upload that file at [appetize.io/upload](https://appetize.io/upload) and press play.
+4. In the app, **Settings › Load Sample Data**, then **Try a Simulated Run** on the Run tab, fill every screen without GPS.
+
+Appetize's free plan gives 30 minutes a month, in sessions of up to 3 minutes. Each new version needs a new build (about 15–20 minutes; the free EAS plan allows 15 iOS builds a month).
+
 ## Put it on your iPhone without a Mac
 
 The app needs a **development build**. Expo Go can't run background location or Live Activities. Apple only lets you install your own builds through a **paid Apple Developer Program membership** ($99/year). EAS Build compiles and signs the app in the cloud, so a Mac is never required.
