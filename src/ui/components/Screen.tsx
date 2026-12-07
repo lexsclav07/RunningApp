@@ -8,11 +8,17 @@ import { Text } from './Text';
 /**
  * Scrolling screen body under a native large-title header (contentInsetAdjustmentBehavior lets the
  * title collapse on scroll and keeps content clear of the tab bar).
+ *
+ * iOS finds the scroll view that drives the large title, the tab bar's look and tap-to-top by
+ * following first subviews, so the ScrollView stays the first child, and the wrapper keeps
+ * collapsable={false} so Fabric never flattens it away (Expo Router docs, Stack and Native Tabs,
+ * "Common problems"). The clear tab bar over content on iOS 18 is fixed separately, by
+ * disableTransparentOnScrollEdge in src/app/(tabs)/_layout.tsx.
  */
 export function Screen({ children, footer }: { children: ReactNode; footer?: ReactNode }) {
   const { colors } = useTheme();
   return (
-    <View style={[styles.flex, { backgroundColor: colors.background }]}>
+    <View collapsable={false} style={[styles.flex, { backgroundColor: colors.background }]}>
       <ScrollView
         contentInsetAdjustmentBehavior="automatic"
         style={styles.flex}
