@@ -1,6 +1,7 @@
 export * from './theme';
 export * from './use-theme';
 export * from './components/Text';
+export * from './components/GhostMark';
 export * from './components/Icon';
 export * from './components/List';
 export * from './components/Button';
