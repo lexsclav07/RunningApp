@@ -1,7 +1,7 @@
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useState } from 'react';
-import { ActionSheetIOS, Alert, Platform, StyleSheet, View } from 'react-native';
+import { useState, type ComponentProps } from 'react';
+import { ActionSheetIOS, Alert, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
 import {
@@ -9,25 +9,31 @@ import {
   formatDelta,
   formatDistance,
   formatPace,
+  primaryReading,
   type LiveSnapshot,
-  type PrimaryComparison,
 } from '@/core';
 import type { Settings } from '@/data';
 import { Countdown } from '@/features/run/Countdown';
-import { DeltaHero } from '@/features/run/DeltaHero';
-import { DivergingBar } from '@/features/run/DivergingBar';
-import { MetricCell } from '@/features/run/MetricCell';
+import { GapHero, PausedPill } from '@/features/run/GapHero';
+import { MetricCell, topMetricSize } from '@/features/run/MetricCell';
 import { RunControls } from '@/features/run/RunControls';
-import { StatusChips } from '@/features/run/StatusChips';
+import { RunTags, StatusChips } from '@/features/run/StatusChips';
+import { ghostLabel, raceName } from '@/features/run/labels';
 import { feedbackService } from '@/services/feedback';
 import { runController } from '@/state/controller-instance';
 import { useSettings } from '@/state/data-store';
-import { OPPONENT_LABEL } from '@/state/opponent';
 import { getPendingStart, setPendingStart } from '@/state/pending-start';
 import { useRun } from '@/state/use-run';
-import { Badge, ForceDark, Icon, Text, fonts, numeric, space, useTheme } from '@/ui';
+import { ForceDark, GhostMark, Icon, Text, fonts, numeric, space, useTheme } from '@/ui';
 
 const HILL_RESULT_SEC = 20;
+/** Shares of a metric row, the left column being 1: room for a clock with hours, and for a split with its distance. */
+const MIDDLE = 1.1;
+const RIGHT = 1.2;
+/** How far a recording's numbers follow Dynamic Type: its two columns leave them room. */
+const RECORD_GROW = 1.3;
+/** From this pace (s per km) on the digits need the unit's place in a row of three. */
+const SLOW_PACE = 600;
 
 /** Why the live comparison can't be trusted right now, in plain words (null when it can). */
 function unreliableReason(s: LiveSnapshot): string | null {
@@ -38,6 +44,20 @@ function unreliableReason(s: LiveSnapshot): string | null {
   if (r.match === 'lost' || s.gps.quality === 'none') return 'GPS signal lost';
   if (s.gps.quality === 'poor') return 'Weak GPS · readings may jump';
   return 'Waiting for GPS';
+}
+
+/** "3.72 km" as a value and its unit. */
+function distanceParts(m: number): { value: string; unit: string } {
+  const [value, unit] = formatDistance(m).split(' ');
+  return { value, unit };
+}
+
+/** A pace with its unit, or a quiet dash without one. `narrow`: it leaves out the unit rather than shrink. */
+function PaceCell({ pace, narrow, ...cell }: Omit<ComponentProps<typeof MetricCell>, 'value' | 'unit'> & { pace: number | null; narrow?: boolean }) {
+  if (pace === null) return <MetricCell {...cell} value="—" tone="secondary" />;
+  const value = formatPace(pace);
+  const tight = narrow && Math.round(pace) >= SLOW_PACE;
+  return <MetricCell {...cell} value={value} unit={tight ? undefined : '/km'} accessibilityLabel={`${cell.label} ${value} /km`} />;
 }
 
 function confirmFinish(onFinish: () => void, onDiscard: () => void) {
@@ -73,6 +93,7 @@ export default function LiveRun() {
 function LiveRunBody({ settings }: { settings: Settings | undefined }) {
   const run = useRun();
   const { colors, dark } = useTheme();
+  const { width, height } = useWindowDimensions();
   // a run waiting for its countdown (set by the Run tab just before opening this screen)
   const [pending, setPending] = useState(getPendingStart);
   const s = run.snapshot;
@@ -112,11 +133,9 @@ function LiveRunBody({ settings }: { settings: Settings | undefined }) {
   }
 
   const r = s.route;
-  const kind: PrimaryComparison = r?.primary === 'ghost' && r.ghost ? 'ghost' : 'baseline';
-  const reading = r ? (kind === 'ghost' ? r.ghost : r.baseline) : null;
-  const scale = run.gapScale;
-  const reason = unreliableReason(s);
-  const canSwitch = !!(r?.ghost && r.baseline);
+  const primary = primaryReading(s);
+  const name = raceName(primary?.kind ?? 'ghost', run.targetFinishSec !== null);
+  const paused = s.phase === 'paused' ? 'Paused' : s.autoPaused ? 'Auto-paused' : null;
 
   const finish = async () => {
     try {
@@ -142,97 +161,97 @@ function LiveRunBody({ settings }: { settings: Settings | undefined }) {
   // a climb's result stays up for 20 s of run time after its top
   const hillResult = r?.lastClimb && s.runSec - r.lastClimb.topSec <= HILL_RESULT_SEC ? r.lastClimb : null;
 
+  const tall = height >= 700;
+  // a recording has two columns, with room for any clock
+  const size = topMetricSize(width, r ? s.runSec : 0);
+
   return (
     <View style={[styles.flex, { backgroundColor: colors.background }]}>
       <StatusBar style={dark ? 'light' : 'dark'} />
       <SafeAreaView style={styles.flex} edges={['top', 'bottom']}>
         <View style={styles.top}>
           <View style={styles.title}>
-            <Text variant="headline" numberOfLines={1}>
+            <Text variant="headline" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.2} style={styles.name}>
               {run.routeName}
             </Text>
-            {s.phase === 'paused' ? <Badge label="Paused" tone="warning" /> : null}
-            {s.autoPaused ? <Badge label="Auto-paused" tone="warning" /> : null}
-            {run.mode === 'record' ? <Badge label="Recording route" tone="accent" /> : null}
-            {run.opponent && run.opponent !== 'reference' ? <Badge label={`vs ${OPPONENT_LABEL[run.opponent]}`} tone="accent" /> : null}
+            <StatusChips gps={s.gps.quality} accuracy={s.gps.accuracy} match={r?.match ?? null} />
           </View>
-          <StatusChips
-            gps={s.gps.quality}
-            accuracy={s.gps.accuracy}
-            match={r?.match ?? null}
-            simulated={run.source === 'simulated'}
-            foregroundOnly={run.tracking === 'foreground'}
-          />
+          <RunTags simulated={run.source === 'simulated'} foregroundOnly={run.tracking === 'foreground'} opponent={run.opponent} />
+        </View>
+
+        <View style={[styles.hero, tall && styles.tallHero]}>
+          {r ? (
+            <GapHero
+              reading={primary?.reading ?? null}
+              name={name}
+              label={ghostLabel({ name, targetSec: run.targetFinishSec, referenceSec: run.referenceFinishSec, opponent: run.opponent ?? 'reference' })}
+              trail={run.trail}
+              scale={run.gapScale}
+              reliable={r.reliable}
+              reason={unreliableReason(s)}
+              lastPass={run.lastPass}
+              runSec={s.runSec}
+              paused={paused}
+              onSwitch={r.ghost && r.baseline ? () => runController.setPrimary(primary?.kind === 'ghost' ? 'baseline' : 'ghost') : undefined}
+            />
+          ) : (
+            <View style={styles.record}>
+              <GhostMark size={56} color={colors.secondaryLabel} />
+              <View style={styles.clockBox} accessible accessibilityLabel={`Run time ${formatClock(s.runSec)}. Recording new route. This run becomes your ghost.`}>
+                <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.15} style={[styles.clock, numeric, { color: colors.label }]}>
+                  {formatClock(s.runSec)}
+                </Text>
+                <Text variant="headline" weight="700" color="aheadText" align="center" maxFontSizeMultiplier={1.2} style={styles.recording}>
+                  RECORDING NEW ROUTE
+                </Text>
+                <Text variant="subheadline" color="secondaryLabel" align="center" maxFontSizeMultiplier={1.3} style={styles.promise}>
+                  This run becomes your ghost.
+                </Text>
+              </View>
+              {paused ? <PausedPill label={paused} /> : null}
+            </View>
+          )}
         </View>
 
         {r ? (
-          <View style={styles.hero}>
-            <DeltaHero reading={reading} kind={kind} reliable={r.reliable} reason={reason} />
-            <View style={styles.bar}>
-              <DivergingBar
-                advantage={reading?.advantage ?? null}
-                scale={scale}
-                kind={kind}
-                dimmed={!r.reliable && reading !== null}
-                onPress={canSwitch ? () => runController.setPrimary(kind === 'ghost' ? 'baseline' : 'ghost') : undefined}
-              />
+          <View style={styles.grid}>
+            <View style={styles.row}>
+              <PaceCell label="Pace" pace={s.paceSecPerKm} size={size} tone="accent" narrow />
+              <MetricCell label="Time" value={formatClock(s.runSec)} size={size} flex={MIDDLE} />
+              <MetricCell label="Left" {...distanceParts(r.remaining)} size={size} flex={RIGHT} accessibilityLabel={`Remaining ${formatDistance(r.remaining)}`} />
+            </View>
+            <View style={styles.row}>
+              <MetricCell label="Distance" {...distanceParts(s.distance)} />
+              {run.targetFinishSec !== null ? (
+                <MetricCell label="Required" value={requiredCell.value} unit={required?.status === 'ok' ? '/km' : undefined} tone={requiredCell.tone} flex={MIDDLE} />
+              ) : (
+                <MetricCell label="Est. Finish" value={r.projectedFinishSec !== null ? formatClock(r.projectedFinishSec) : '—'} flex={MIDDLE} />
+              )}
+              {r.nextCheckpoint ? (
+                <MetricCell
+                  label="Next Split"
+                  value={formatClock(r.nextCheckpoint.targetSplit)}
+                  unit={`in ${formatDistance(r.nextCheckpoint.distanceTo)}`}
+                  flex={RIGHT}
+                  accessibilityLabel={`Next split target ${formatClock(r.nextCheckpoint.targetSplit)}, in ${formatDistance(r.nextCheckpoint.distanceTo)}`}
+                />
+              ) : (
+                <PaceCell label="Avg Pace" pace={s.avgPaceSecPerKm} flex={RIGHT} />
+              )}
             </View>
           </View>
         ) : (
-          <View style={styles.hero} accessible accessibilityLabel={`Run time ${formatClock(s.runSec)}`}>
-            <Text numberOfLines={1} adjustsFontSizeToFit style={[styles.clock, numeric, { color: colors.label }]}>
-              {formatClock(s.runSec)}
-            </Text>
-            <Text variant="subheadline" weight="700" color="accent" style={styles.recording}>
-              RECORDING NEW ROUTE
-            </Text>
+          <View style={styles.grid}>
+            <View style={styles.row}>
+              <PaceCell label="Pace" pace={s.paceSecPerKm} size={size} tone="accent" grow={RECORD_GROW} />
+              <MetricCell label="Distance" {...distanceParts(s.distance)} size={size} grow={RECORD_GROW} />
+            </View>
+            <View style={styles.row}>
+              <PaceCell label="Avg Pace" pace={s.avgPaceSecPerKm} grow={RECORD_GROW} />
+              <MetricCell label="Moving" value={formatClock(s.movingSec)} grow={RECORD_GROW} />
+            </View>
           </View>
         )}
-
-        <View style={styles.grid}>
-          <View style={styles.row}>
-            <MetricCell label="Pace" value={formatPace(s.paceSecPerKm)} unit="/km" size="l" tone="accent" />
-            {r?.nextCheckpoint ? (
-              <MetricCell
-                label="Next Split"
-                value={formatClock(r.nextCheckpoint.targetSplit)}
-                unit={`in ${formatDistance(r.nextCheckpoint.distanceTo)}`}
-                align="right"
-                accessibilityLabel={`Next split target ${formatClock(r.nextCheckpoint.targetSplit)}, in ${formatDistance(r.nextCheckpoint.distanceTo)}`}
-              />
-            ) : (
-              <MetricCell label="Avg Pace" value={formatPace(s.avgPaceSecPerKm)} unit="/km" align="right" />
-            )}
-          </View>
-          <View style={[styles.rule, { backgroundColor: colors.separator }]} />
-          <View style={styles.row}>
-            <MetricCell label={r ? 'Time' : 'Distance'} value={r ? formatClock(s.runSec) : formatDistance(s.distance)} />
-            <MetricCell
-              label={r ? 'Distance' : 'Moving'}
-              value={r ? formatDistance(s.distance) : formatClock(s.movingSec)}
-              align="right"
-            />
-          </View>
-          {r ? (
-            <>
-              <View style={[styles.rule, { backgroundColor: colors.separator }]} />
-              <View style={styles.row}>
-                <MetricCell label="Remaining" value={formatDistance(r.remaining)} size="s" tone="secondary" />
-                {r.ghost ? (
-                  <MetricCell label="Required" value={requiredCell.value} unit={required?.status === 'ok' ? '/km' : undefined} size="s" tone={requiredCell.tone} align="right" />
-                ) : (
-                  <MetricCell
-                    label="Est. Finish"
-                    value={r.projectedFinishSec !== null ? formatClock(r.projectedFinishSec) : '—'}
-                    size="s"
-                    tone="secondary"
-                    align="right"
-                  />
-                )}
-              </View>
-            </>
-          ) : null}
-        </View>
 
         <View style={styles.notice}>
           {hillResult ? (
@@ -245,8 +264,8 @@ function LiveRunBody({ settings }: { settings: Settings | undefined }) {
                   : `Hill in ${formatClock(hillResult.sec)}${hillResult.bestSec !== null ? `, best ${formatClock(hillResult.bestSec)}` : ''}`
               }
             >
-              <Icon name={hillResult.isBest ? 'star.fill' : 'mountain.2.fill'} size={13} color={hillResult.isBest ? colors.accent : colors.secondaryLabel} />
-              <Text variant="footnote" weight="700" style={[numeric, { color: hillResult.isBest ? colors.accent : colors.label }]}>
+              <Icon name={hillResult.isBest ? 'star.fill' : 'mountain.2.fill'} size={13} color={hillResult.isBest ? colors.aheadText : colors.secondaryLabel} />
+              <Text variant="footnote" weight="700" numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.pillText, numeric, { color: hillResult.isBest ? colors.aheadText : colors.label }]}>
                 {hillResult.isBest
                   ? `BEST ON THIS HILL · ${formatClock(hillResult.sec)} · ${formatDelta((hillResult.bestSec ?? hillResult.sec) - hillResult.sec)}`
                   : `HILL ${formatClock(hillResult.sec)}${hillResult.bestSec !== null ? ` · BEST ${formatClock(hillResult.bestSec)}` : ''}`}
@@ -256,22 +275,22 @@ function LiveRunBody({ settings }: { settings: Settings | undefined }) {
             <View
               style={[styles.pill, { backgroundColor: colors.fill }]}
               accessible
-              accessibilityLabel={`Hill ahead in ${formatDistance(climb.distanceTo)}${climb.bestSec !== null ? `, your best ${formatClock(climb.bestSec)}` : ''}`}
+              accessibilityLabel={`Hill ahead in ${formatDistance(climb.distanceTo)}, ${Math.round(climb.climb.gain)} metres up${climb.bestSec !== null ? `, your best ${formatClock(climb.bestSec)}` : ''}`}
             >
-              <Icon name="mountain.2.fill" size={13} color={colors.warning} />
-              <Text variant="footnote" weight="700" style={[numeric, { color: colors.warning }]}>
-                HILL AHEAD · {formatDistance(climb.distanceTo)} · {Math.round(climb.climb.gain)} m
+              <Icon name="mountain.2.fill" size={13} color={colors.behindText} />
+              <Text variant="footnote" weight="700" numberOfLines={1} maxFontSizeMultiplier={1.1} style={[styles.pillText, numeric]}>
+                HILL AHEAD · {formatDistance(climb.distanceTo)} · ↑{Math.round(climb.climb.gain)} m
                 {climb.bestSec !== null ? ` · BEST ${formatClock(climb.bestSec)}` : ''}
               </Text>
             </View>
           ) : r?.ghost && r.projectedFinishSec !== null ? (
-            <Text variant="footnote" color="secondaryLabel" style={[numeric, { fontFamily: fonts.rounded }]}>
+            <Text variant="footnote" color="secondaryLabel" numeric numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.3}>
               Projected finish {formatClock(r.projectedFinishSec)} (estimate)
             </Text>
           ) : null}
         </View>
 
-        <View style={styles.controls}>
+        <View style={[styles.controls, tall && styles.tallControls]}>
           <RunControls
             phase={s.phase}
             onPause={() => void runController.pause()}
@@ -286,16 +305,23 @@ function LiveRunBody({ settings }: { settings: Settings | undefined }) {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
-  top: { flexDirection: 'row', alignItems: 'flex-start', justifyContent: 'space-between', paddingHorizontal: space.xl, paddingTop: space.s, gap: space.m },
-  title: { flexShrink: 1, gap: space.xs },
-  hero: { flex: 1, justifyContent: 'center', paddingHorizontal: space.xl, minHeight: 200 },
-  bar: { marginTop: space.xxl },
-  clock: { fontFamily: fonts.rounded, fontSize: 92, lineHeight: 104, fontWeight: '600', textAlign: 'center' },
-  recording: { textAlign: 'center', letterSpacing: 1.6 },
-  grid: { paddingHorizontal: space.xl, gap: space.m },
-  row: { flexDirection: 'row', gap: space.l },
-  rule: { height: StyleSheet.hairlineWidth },
-  notice: { minHeight: 36, alignItems: 'center', justifyContent: 'center', marginTop: space.m },
-  pill: { flexDirection: 'row', alignItems: 'center', gap: space.xs + 2, paddingHorizontal: space.m, paddingVertical: space.xs + 2, borderRadius: 999 },
-  controls: { paddingTop: space.m, paddingBottom: space.l },
+  top: { paddingHorizontal: space.xl, paddingTop: space.s, gap: space.xs + 2 },
+  title: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.m },
+  name: { flexShrink: 1 },
+  hero: { flex: 1, paddingHorizontal: space.xl, paddingTop: space.xs },
+  tallHero: { paddingTop: space.l },
+  record: { flex: 1, alignItems: 'center', justifyContent: 'center', gap: space.m },
+  // full width, so a clock with hours shrinks to fit
+  clockBox: { alignSelf: 'stretch' },
+  clock: { fontFamily: fonts.rounded, fontSize: 92, lineHeight: 100, fontWeight: '600', textAlign: 'center' },
+  recording: { letterSpacing: 1.4 },
+  promise: { marginTop: space.xs },
+  grid: { paddingHorizontal: space.xl, paddingTop: space.l, gap: space.m },
+  row: { flexDirection: 'row', gap: space.s + 2 },
+  notice: { minHeight: 32, alignItems: 'center', justifyContent: 'center', marginTop: space.s, paddingHorizontal: space.xl },
+  pill: { flexDirection: 'row', alignItems: 'center', gap: space.xs + 2, paddingHorizontal: space.m, paddingVertical: space.xs + 2, borderRadius: 999, maxWidth: '100%' },
+  pillText: { flexShrink: 1 },
+  controls: { paddingTop: space.s, paddingBottom: space.m },
+  // clear of the hill pill above, which is as round as the buttons
+  tallControls: { paddingTop: space.l },
 });

@@ -362,7 +362,7 @@ describe('RunController', () => {
   });
 
   it('has no race to show in record mode', async () => {
-    const none = { trail: null, gapScale: 10, lastPass: null, referenceFinishSec: null };
+    const none = { trail: null, gapScale: 10, lastPass: null, referenceFinishSec: null, targetFinishSec: null };
     const c = new RunController(deps());
     expect(c.getSnapshot()).toMatchObject(none);
     await c.startRun({ mode: 'record', source: 'gps' });
@@ -376,6 +376,7 @@ describe('RunController', () => {
     const first = new RunController(deps());
     await first.startRun({ mode: 'route', routeId, targetFinishSec: 400, source: 'gps' });
     expect(first.getSnapshot().referenceFinishSec).toBeCloseTo(recorded.finishSec!, 6);
+    expect(first.getSnapshot().targetFinishSec).toBe(400);
     await feed(first, secondRun());
     clock += 5000;
     const { summary } = await first.finish();

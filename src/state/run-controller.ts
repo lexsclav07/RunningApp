@@ -75,6 +75,8 @@ export interface ControllerState {
   lastPass: Pass | null;
   /** Finish time (s) of the run being raced, unscaled; null in record mode. */
   referenceFinishSec: number | null;
+  /** The ghost's target finish time (s); null without a target. Known before the first reading. */
+  targetFinishSec: number | null;
   /** The earlier run this route run races; null in record mode. */
   opponent: Opponent | null;
   snapshot: LiveSnapshot | null;
@@ -106,6 +108,7 @@ const IDLE: ControllerState = {
   gapScale: 10,
   lastPass: null,
   referenceFinishSec: null,
+  targetFinishSec: null,
   opponent: null,
   snapshot: null,
 };
@@ -480,6 +483,7 @@ export class RunController {
       gapScale: gapScale(trail ?? { maxAhead: 0, maxBehind: 0 }, advantage),
       lastPass: a.lastPass,
       referenceFinishSec: a.referenceFinishSec,
+      targetFinishSec: a.persisted.targetFinishSec,
       opponent: a.persisted.mode === 'route' ? (a.persisted.opponent ?? 'reference') : null,
       snapshot: snap,
     };

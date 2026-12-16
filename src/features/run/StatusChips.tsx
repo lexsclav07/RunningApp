@@ -2,17 +2,19 @@ import type { SymbolViewProps } from 'expo-symbols';
 import { StyleSheet, View } from 'react-native';
 
 import type { GpsQuality, MatchState } from '@/core';
+import { OPPONENT_LABEL, type Opponent } from '@/state/opponent';
 import { Icon, Text, space, useTheme } from '@/ui';
 
 type Tone = 'ok' | 'neutral' | 'warning' | 'danger';
 
+/** Calm while all is well: only a problem colours its words. */
 function Chip({ icon, text, tone, a11y }: { icon: SymbolViewProps['name']; text: string; tone: Tone; a11y: string }) {
   const { colors } = useTheme();
-  const color = tone === 'ok' ? colors.accent : tone === 'warning' ? colors.warning : tone === 'danger' ? colors.danger : colors.secondaryLabel;
+  const color = tone === 'ok' ? colors.accent : tone === 'warning' ? colors.behindText : tone === 'danger' ? colors.danger : colors.secondaryLabel;
   return (
     <View style={[styles.chip, { backgroundColor: colors.fill }]} accessible accessibilityLabel={a11y}>
       <Icon name={icon} size={11} color={color} weight="semibold" />
-      <Text variant="caption2" weight="700" style={{ color, letterSpacing: 0.4 }}>
+      <Text variant="caption2" weight="700" maxFontSizeMultiplier={1.2} style={{ color: tone === 'ok' ? colors.secondaryLabel : color, letterSpacing: 0.4 }}>
         {text}
       </Text>
     </View>
@@ -33,27 +35,11 @@ const MATCH: Record<MatchState, { text: string; tone: Tone; icon: SymbolViewProp
   lost: { text: 'SIGNAL LOST', tone: 'danger', icon: 'location.slash' },
 };
 
-/** Small GPS / route / source indicators for the top of the run screen. */
-export function StatusChips({
-  gps,
-  accuracy,
-  match,
-  simulated,
-  foregroundOnly,
-}: {
-  gps: GpsQuality;
-  accuracy: number | null;
-  match: MatchState | null;
-  simulated: boolean;
-  foregroundOnly: boolean;
-}) {
+/** GPS and route state, at the top of the run screen. */
+export function StatusChips({ gps, accuracy, match }: { gps: GpsQuality; accuracy: number | null; match: MatchState | null }) {
   const g = GPS[gps];
   return (
-    <View style={styles.row}>
-      {simulated ? <Chip icon="wand.and.stars" text="SIMULATED" tone="warning" a11y="Simulated GPS, not a real run" /> : null}
-      {foregroundOnly ? (
-        <Chip icon="lock.open" text="KEEP APP OPEN" tone="warning" a11y="Only While Using location access: tracking stops if you lock the phone" />
-      ) : null}
+    <View style={[styles.row, styles.end]}>
       <Chip
         icon="location.fill"
         text={g.text}
@@ -65,7 +51,23 @@ export function StatusChips({
   );
 }
 
+/** What stays true for the whole run: simulated, tracked only on screen, racing another run. Nothing when none applies. */
+export function RunTags({ simulated, foregroundOnly, opponent }: { simulated: boolean; foregroundOnly: boolean; opponent: Opponent | null }) {
+  const raced = opponent && opponent !== 'reference' ? OPPONENT_LABEL[opponent] : null;
+  if (!simulated && !foregroundOnly && !raced) return null;
+  return (
+    <View style={styles.row}>
+      {simulated ? <Chip icon="wand.and.stars" text="SIMULATED" tone="warning" a11y="Simulated GPS, not a real run" /> : null}
+      {foregroundOnly ? (
+        <Chip icon="lock.open" text="KEEP APP OPEN" tone="warning" a11y="Only While Using location access: tracking stops if you lock the phone" />
+      ) : null}
+      {raced ? <Chip icon="flag.checkered" text={`VS ${raced.toUpperCase()}`} tone="ok" a11y={`Racing your ${raced.toLowerCase()}`} /> : null}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs + 2, justifyContent: 'flex-end' },
+  row: { flexDirection: 'row', flexWrap: 'wrap', gap: space.xs + 2 },
+  end: { justifyContent: 'flex-end' },
   chip: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingHorizontal: 8, paddingVertical: 4, borderRadius: 999 },
 });
