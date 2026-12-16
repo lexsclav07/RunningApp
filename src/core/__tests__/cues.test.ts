@@ -140,6 +140,14 @@ describe('CueEngine status changes', () => {
     expect(e.evaluate(snap({ runSec: 50, adv: -9, reliable: false }))).toEqual([]);
   });
 
+  it('after resetSide, notes the next side silently and starts no cooldown', () => {
+    const e = new CueEngine();
+    e.evaluate(snap({ runSec: 10, adv: 6 }));
+    e.resetSide(); // the primary comparison switched
+    expect(e.evaluate(snap({ runSec: 11, adv: -50 }))).toEqual([]);
+    expect(kinds(e.evaluate(snap({ runSec: 20, adv: 6 })))).toEqual(['statusChange']); // a real change still fires
+  });
+
   it('can be turned off, leaving checkpoints and other cues', () => {
     const e = new CueEngine({ statusChanges: false });
     e.evaluate(snap({ runSec: 10, adv: 6 }));

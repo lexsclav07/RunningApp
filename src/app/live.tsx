@@ -114,7 +114,7 @@ function LiveRunBody({ settings }: { settings: Settings | undefined }) {
   const r = s.route;
   const kind: PrimaryComparison = r?.primary === 'ghost' && r.ghost ? 'ghost' : 'baseline';
   const reading = r ? (kind === 'ghost' ? r.ghost : r.baseline) : null;
-  const scale = run.barScale;
+  const scale = run.gapScale;
   const reason = unreliableReason(s);
   const canSwitch = !!(r?.ghost && r.baseline);
 

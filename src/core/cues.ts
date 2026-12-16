@@ -104,6 +104,11 @@ export class CueEngine {
     return cues;
   }
 
+  /** Forgets the side, so the next one is noted silently. Call when the primary comparison switches. */
+  resetSide(): void {
+    this.side = 0;
+  }
+
   /** "Paused." / "Resumed." when auto-pause stops and restarts the clock. */
   private autoPause(s: LiveSnapshot, cues: Cue[]): void {
     if (s.autoPaused === this.autoPaused) return;

@@ -1,7 +1,9 @@
 import {
   CueEngine,
+  PassDetector,
   RunSession,
-  barScale,
+  finishTime,
+  gapScale,
   primaryReading,
   checkpointInterval as autoCheckpointInterval,
   climbBests,
@@ -9,9 +11,11 @@ import {
   toLiveActivityPayload,
   type Cue,
   type CueOptions,
+  type GapTrail,
   type GpsFix,
   type LiveActivityPayload,
   type LiveSnapshot,
+  type Pass,
   type PrimaryComparison,
   type RunSummary,
   type SessionConfig,
@@ -63,8 +67,14 @@ export interface ControllerState {
   /** 'foreground' = only "While Using" permission: tracking stops when the app leaves the screen. */
   tracking: 'background' | 'foreground' | 'simulated' | null;
   hasBaselineAndGhost: boolean;
-  /** Half-range (s) of the performance bar; grows quickly and shrinks reluctantly (see barScale). */
-  barScale: number;
+  /** The primary comparison's gap over the run so far; null in record mode. */
+  trail: GapTrail | null;
+  /** Half-range (s) shared by the graph and the meter. */
+  gapScale: number;
+  /** The latest time you passed the ghost or it passed you; null before the first. */
+  lastPass: Pass | null;
+  /** Finish time (s) of the run being raced, unscaled; null in record mode. */
+  referenceFinishSec: number | null;
   /** The earlier run this route run races; null in record mode. */
   opponent: Opponent | null;
   snapshot: LiveSnapshot | null;
@@ -92,7 +102,10 @@ const IDLE: ControllerState = {
   source: 'gps',
   tracking: null,
   hasBaselineAndGhost: false,
-  barScale: 10,
+  trail: null,
+  gapScale: 10,
+  lastPass: null,
+  referenceFinishSec: null,
   opponent: null,
   snapshot: null,
 };
@@ -128,7 +141,9 @@ interface Active {
   lastActivityKey: string;
   stopTicker: (() => void) | null;
   tracking: ControllerState['tracking'];
-  barScale: number | null;
+  passes: PassDetector;
+  lastPass: Pass | null;
+  referenceFinishSec: number | null;
 }
 
 /**
@@ -176,7 +191,7 @@ export class RunController {
         const referenceRunId = opponentRunId(route, await listRuns(db, { routeId: route.id, status: 'completed' }), opponent);
         const reference = await getRunProfile(db, referenceRunId);
         if (!reference) throw new Error('This route has no usable reference run.');
-        const refFinish = reference.t[reference.t.length - 1];
+        const refFinish = finishTime(reference);
         // without an explicit target, the route's saved target applies unless it compares with the reference only
         const target =
           opts.targetFinishSec !== undefined
@@ -203,7 +218,7 @@ export class RunController {
       session.apply(start);
       await createActiveRun(db, { id: runId, startedAt, config: persisted });
       await appendEvents(db, runId, [start]);
-      this.active = this.makeActive(runId, session, persisted, routeName, settings, startedAt);
+      this.active = this.makeActive(runId, session, config, persisted, routeName, settings, startedAt);
       await this.beginTracking();
       this.deps.feedback.tap('start', settings);
       if (settings.liveActivity) this.safe(() => this.deps.liveActivity.start(this.payload()));
@@ -274,6 +289,10 @@ export class RunController {
     if (!this.active) return;
     this.active.session.setPrimary(p);
     this.active.persisted = { ...this.active.persisted, primary: p };
+    // the other comparison may have you on the other side, which is not a pass
+    this.active.passes.reset();
+    this.active.cues.resetSide();
+    this.active.lastPass = null;
     this.afterChange();
   }
 
@@ -316,7 +335,7 @@ export class RunController {
     const session = RunSession.replay(config, found.events);
     session.setPrimary(persisted.primary);
     const lastFixT = found.events.reduce((m, e) => (e.type === 'fix' ? Math.max(m, e.fix.t) : m), -Infinity);
-    this.active = this.makeActive(found.run.id, session, persisted, routeName, settings, this.deps.now());
+    this.active = this.makeActive(found.run.id, session, config, persisted, routeName, settings, this.deps.now());
     this.active.lastFixT = lastFixT;
     // the replayed cue state starts fresh; prime it so past events are not announced again
     this.active.cues.evaluate(session.snapshot());
@@ -355,6 +374,7 @@ export class RunController {
   private makeActive(
     runId: string,
     session: RunSession,
+    config: SessionConfig,
     persisted: PersistedRunConfig,
     routeName: string,
     settings: Settings,
@@ -374,7 +394,9 @@ export class RunController {
       lastActivityKey: '',
       stopTicker: null,
       tracking: null,
-      barScale: null,
+      passes: new PassDetector(),
+      lastPass: null,
+      referenceFinishSec: config.reference ? finishTime(config.reference) : null,
     };
   }
 
@@ -439,8 +461,12 @@ export class RunController {
     const a = this.active;
     if (!a) return;
     const snap = a.session.snapshot();
-    const adv = primaryReading(snap)?.reading?.advantage ?? 0;
-    a.barScale = barScale(Math.abs(adv), a.barScale);
+    const primary = primaryReading(snap);
+    const advantage = primary?.reading?.advantage ?? null;
+    const trail = primary ? a.session.trail(primary.kind) : null;
+    if (snap.phase === 'running') {
+      a.lastPass = a.passes.update(advantage, snap.route?.reliable ?? false, snap.runSec) ?? a.lastPass;
+    }
     this.state = {
       status: 'active',
       runId: a.runId,
@@ -450,7 +476,10 @@ export class RunController {
       source: a.persisted.source,
       tracking: a.tracking,
       hasBaselineAndGhost: snap.route !== null && snap.route.ghost !== null,
-      barScale: a.barScale,
+      trail,
+      gapScale: gapScale(trail ?? { maxAhead: 0, maxBehind: 0 }, advantage),
+      lastPass: a.lastPass,
+      referenceFinishSec: a.referenceFinishSec,
       opponent: a.persisted.mode === 'route' ? (a.persisted.opponent ?? 'reference') : null,
       snapshot: snap,
     };
