@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { describe, expect, it } from '@jest/globals';
-import { deltaPhrase, formatClock, formatDelta, formatDistance, formatPace, spokenDelta } from '../format';
+import { deltaPhrase, formatClock, formatDelta, formatDistance, formatMargin, formatPace, spokenDelta } from '../format';
 
 const MINUS = '\u2212';
 
@@ -26,6 +26,19 @@ describe('formatDelta', () => {
     expect(formatDelta(25)).toBe('+00:25');
     expect(formatDelta(-18)).toBe(`${MINUS}00:18`);
     expect(formatDelta(59.6)).toBe('+01:00');
+  });
+});
+
+describe('formatMargin', () => {
+  it('is unsigned, to the nearest second', () => {
+    expect(formatMargin(0.5)).toBe('0:01');
+    expect(formatMargin(-0.5)).toBe('0:01');
+    expect(formatMargin(14)).toBe('0:14');
+    expect(formatMargin(-5)).toBe('0:05');
+    expect(formatMargin(65)).toBe('1:05');
+    expect(formatMargin(59.6)).toBe('1:00');
+    expect(formatMargin(3661)).toBe('1:01:01');
+    expect(formatMargin(0)).toBe('0:00');
   });
 });
 

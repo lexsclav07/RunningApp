@@ -463,6 +463,60 @@ describe('RunSession route comparisons', () => {
   });
 });
 
+describe('RunSession.trail', () => {
+  const sim = simulateRun(makeRoute('straight', { length: 1000 }), { speed: () => 3.2, startMs: START, noiseM: 4, seed: 11 });
+  const events = toEvents(sim.fixes, { pauses: [{ fromMs: at(90.2), toMs: at(110.7) }] });
+  const cfg = routeConfig({ targetFinishSec: 300 });
+
+  it('is the gap at each matched fix, ending at the current reading', () => {
+    const s = new RunSession(cfg);
+    expect(s.trail('ghost')).toEqual({ points: [], maxAhead: 0, maxBehind: 0 });
+    let last = 0;
+    for (const e of events) {
+      s.apply(e);
+      const r = route(s.snapshot());
+      const ghost = s.trail('ghost')!;
+      const baseline = s.trail('baseline')!;
+      if (!r.ghost || !r.baseline) {
+        expect(ghost.points).toEqual([]);
+        continue;
+      }
+      expect(ghost.points[ghost.points.length - 1].advantage).toBe(r.ghost.advantage);
+      expect(baseline.points[baseline.points.length - 1].advantage).toBe(r.baseline.advantage);
+      expect(ghost.maxAhead).toBeGreaterThanOrEqual(r.ghost.advantage);
+      expect(ghost.maxBehind).toBeGreaterThanOrEqual(-r.ghost.advantage);
+      last = ghost.points[ghost.points.length - 1].d;
+    }
+    expect(last).toBe(LEN); // the finish
+    expect(s.trail('ghost')!.points.length).toBeGreaterThan(50);
+  });
+
+  it('a replay rebuilds the trail of the live session', () => {
+    const live = new RunSession(cfg);
+    events.forEach((e, i) => {
+      live.apply(e);
+      live.tick((e.type === 'fix' ? e.fix.t : e.t) + 400);
+      if (i % 60 !== 0) return;
+      const again = replay(cfg, events.slice(0, i + 1));
+      expect(again.trail('ghost')).toEqual(live.trail('ghost'));
+      expect(again.trail('baseline')).toEqual(live.trail('baseline'));
+    });
+    const again = replay(cfg, events);
+    expect(again.trail('ghost')).toEqual(live.trail('ghost'));
+    expect(again.trail('baseline')).toEqual(live.trail('baseline'));
+    expect(again.trail('ghost')).not.toEqual(again.trail('baseline'));
+  });
+
+  it('is null in record mode, and for the ghost without a target', () => {
+    const rec = replay({ mode: 'record' }, events);
+    expect(rec.trail('baseline')).toBeNull();
+    expect(rec.trail('ghost')).toBeNull();
+    const plain = replay(routeConfig(), events);
+    expect(plain.trail('ghost')).toBeNull();
+    expect(plain.trail('baseline')!.points.length).toBeGreaterThan(50);
+  });
+});
+
 describe('buildRouteFromRecording and computeRunProfile', () => {
   const L = 2000;
   const hills = makeRoute('straight', { length: L, elevation: twoHills(L) });

@@ -24,6 +24,11 @@ export function formatDelta(sec: number): string {
   return `${sec > 0 ? '+' : MINUS}${pad2(Math.floor(r / 60))}:${pad2(r % 60)}`;
 }
 
+/** Size of a time difference, unsigned: "0:14", "1:05", "1:01:01" (rounded to the nearest second). */
+export function formatMargin(sec: number): string {
+  return formatClock(Math.round(Math.abs(sec)));
+}
+
 /** Pace in sec/km as "5:07"; "–:––" when unknown. */
 export function formatPace(secPerKm: number | null): string {
   if (secPerKm === null || !Number.isFinite(secPerKm) || secPerKm <= 0) return PLACEHOLDER;

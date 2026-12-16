@@ -28,6 +28,7 @@ import { advantageAt, statusOf } from './comparison';
 import { DistanceAccumulator } from './distance';
 import { assessElevation, gainLoss, smoothElevation, upcomingClimb, usableAltitude } from './elevation';
 import { classifyFix } from './filter';
+import { gapTrail, type GapPoint, type GapTrail } from './gap';
 import { DEFAULT_MATCHER_OPTIONS, RouteMatcher } from './matcher';
 import { MOVING_SPEED, PaceEstimator } from './pace';
 import { ghostProfile, makeProfile } from './profile';
@@ -73,7 +74,6 @@ const SIGMA_MAX = 50;
 const SIGMA_UNKNOWN = 20;
 const OFF_ROUTE_SIGMAS = 2.5;
 
-type SeriesPoint = { d: number; advantage: number };
 type ProgressSample = { progress: number; runSec: number };
 
 /** Per-run state of a route-mode session. */
@@ -110,8 +110,8 @@ interface RouteRun {
   finishedSec: number | null;
   profileD: number[];
   profileT: number[];
-  baselineSeries: SeriesPoint[];
-  ghostSeries: SeriesPoint[];
+  baselineSeries: GapPoint[];
+  ghostSeries: GapPoint[];
   offRouteSec: number;
 }
 
@@ -216,6 +216,16 @@ export class RunSession {
       gps: { quality, accuracy: gpsLost ? null : this.accuracy, lastFixAgeSec: fixAgeSec },
       route: this.route ? this.routeSnapshot(this.route, now, quality, fixAgeSec) : null,
     };
+  }
+
+  /**
+   * The gap to a comparison over the run so far, one point per matched fix, thinned for drawing (see
+   * `gapTrail`). Null in record mode, and for 'ghost' without a target.
+   */
+  trail(kind: PrimaryComparison): GapTrail | null {
+    const r = this.route;
+    if (!r || (kind === 'ghost' && !r.ghost)) return null;
+    return gapTrail(kind === 'ghost' ? r.ghostSeries : r.baselineSeries);
   }
 
   /** Summary of the run so far (normally called after the finish event). Throws before the start. */
@@ -534,9 +544,9 @@ function partialProfile(d: readonly number[], t: readonly number[]): TimeProfile
 }
 
 /** At most SERIES_MAX_POINTS points, evenly spaced by index and keeping the first and last. */
-function downsample(xs: readonly SeriesPoint[]): SeriesPoint[] {
+function downsample(xs: readonly GapPoint[]): GapPoint[] {
   if (xs.length <= SERIES_MAX_POINTS) return xs.map((x) => ({ ...x }));
-  const out: SeriesPoint[] = [];
+  const out: GapPoint[] = [];
   for (let i = 0; i < SERIES_MAX_POINTS; i++) {
     out.push({ ...xs[Math.round((i * (xs.length - 1)) / (SERIES_MAX_POINTS - 1))] });
   }
