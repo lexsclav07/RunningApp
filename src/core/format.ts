@@ -16,6 +16,11 @@ export function formatClock(sec: number): string {
   return h > 0 ? `${h}:${pad2(m)}:${pad2(ss)}` : `${m}:${pad2(ss)}`;
 }
 
+/** A final time, to the nearest second like the gaps shown beside it, so they add up: 1485.6 → "24:46". */
+export function formatFinish(sec: number): string {
+  return formatClock(Math.round(sec));
+}
+
 /** Signed time difference: "+00:25", "−00:18", "00:00" (rounded to the nearest second). */
 export function formatDelta(sec: number): string {
   if (!Number.isFinite(sec)) return PLACEHOLDER;

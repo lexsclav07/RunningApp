@@ -1,8 +1,8 @@
 import { useState } from 'react';
-import { StyleSheet, View, type LayoutChangeEvent } from 'react-native';
+import { View, type LayoutChangeEvent } from 'react-native';
 import Svg, { Circle, Defs, Line, LinearGradient, Path, Rect, Stop, Text as SvgText } from 'react-native-svg';
 
-import { formatClock, formatDistance, makeProjection, type Climb, type RoutePoint, type WeekTotal } from '@/core';
+import { formatDistance, formatFinish, makeProjection, type Climb, type RoutePoint, type WeekTotal } from '@/core';
 import { useTheme } from '@/ui';
 import { formatDay } from '@/ui/dates';
 
@@ -110,6 +110,9 @@ export function ElevationProfile({ points, climbs, height = 120 }: { points: Rou
   );
 }
 
+/** Least distance (pt) between two time labels: they don't touch, and never show the same second. */
+const LABEL_GAP = 20;
+
 /** Finish time per run, oldest to newest, faster higher; the best run is highlighted and the baseline dashed. */
 export function FinishTimeChart({
   series,
@@ -132,7 +135,7 @@ export function FinishTimeChart({
     const span = Math.max(hi - lo, 20);
     const yLo = lo - span * 0.15;
     const yHi = hi + span * 0.15;
-    const left = 46;
+    const left = 52;
     const right = 10;
     const top = 10;
     const bottom = height - 22;
@@ -140,11 +143,14 @@ export function FinishTimeChart({
     // faster (smaller) times plot higher, so improvement reads as an upward line
     const Y = (t: number) => top + ((t - yLo) / (yHi - yLo)) * (bottom - top);
     const pts = series.map((s, i) => ({ x: X(i), y: Y(s.finishSec) }));
+    // real times, so a label beside a dot is that run's time; fewer when they would overlap
+    const room = Y(hi) - Y(lo);
+    const labels = room >= 2 * LABEL_GAP ? [lo, (lo + hi) / 2, hi] : room >= LABEL_GAP ? [lo, hi] : [lo];
     body = (
       <Svg width={width} height={height}>
-        {[yLo + (yHi - yLo) * 0.15, (yLo + yHi) / 2, yHi - (yHi - yLo) * 0.15].map((t) => (
-          <SvgText key={t} x={left - 6} y={Y(t) + 4} fontSize={11} fill={colors.secondaryLabel} textAnchor="end">
-            {formatClock(t)}
+        {labels.map((t) => (
+          <SvgText key={t} x={left - 12} y={Y(t) + 4} fontSize={11} fill={colors.secondaryLabel} textAnchor="end">
+            {formatFinish(t)}
           </SvgText>
         ))}
         {baselineSec !== null ? (
@@ -173,59 +179,13 @@ export function FinishTimeChart({
       </Svg>
     );
   }
-  const desc = series.map((s) => `${formatDay(s.startedAt)} ${formatClock(s.finishSec)}`).join(', ');
+  const desc = series.map((s) => `${formatDay(s.startedAt)} ${formatFinish(s.finishSec)}`).join(', ');
   return (
     <View onLayout={onLayout} style={{ height }} accessible accessibilityRole="image" accessibilityLabel={`Finish times, faster runs plot higher: ${desc}`}>
       {body}
     </View>
   );
 }
-
-/** Seconds ahead (above zero) or behind (below) along the route. */
-export function AdvantageChart({ series, length, height = 140 }: { series: { d: number; advantage: number }[]; length: number; height?: number }) {
-  const { colors } = useTheme();
-  const [width, onLayout] = useWidth();
-  let body = null;
-  if (width > 0 && series.length > 1) {
-    const pts = thin(series);
-    const m = Math.max(5, ...pts.map((p) => Math.abs(p.advantage))) * 1.15;
-    const mid = height / 2;
-    const X = (d: number) => (d / (length || 1)) * width;
-    const Y = (a: number) => mid - (a / m) * (mid - 8);
-    const area = (sign: 1 | -1) =>
-      `M${X(pts[0].d)},${mid}` +
-      pts.map((p) => `L${X(p.d).toFixed(1)},${Y(sign > 0 ? Math.max(0, p.advantage) : Math.min(0, p.advantage)).toFixed(1)}`).join('') +
-      `L${X(pts[pts.length - 1].d)},${mid}Z`;
-    body = (
-      <Svg width={width} height={height}>
-        <Path d={area(1)} fill={colors.ahead} fillOpacity={0.3} />
-        <Path d={area(-1)} fill={colors.behind} fillOpacity={0.3} />
-        <Path d={path(pts.map((p) => ({ x: X(p.d), y: Y(p.advantage) })))} stroke={colors.label} strokeWidth={1.5} fill="none" />
-        <Line x1={0} x2={width} y1={mid} y2={mid} stroke={colors.label} strokeWidth={1} />
-        <SvgText x={4} y={14} fontSize={11} fill={colors.secondaryLabel}>
-          {`AHEAD +${Math.round(m)} s`}
-        </SvgText>
-        <SvgText x={4} y={height - 4} fontSize={11} fill={colors.secondaryLabel}>
-          {`BEHIND −${Math.round(m)} s`}
-        </SvgText>
-      </Svg>
-    );
-  }
-  const last = series[series.length - 1];
-  return (
-    <View
-      onLayout={onLayout}
-      style={[styles.chart, { height }]}
-      accessible
-      accessibilityRole="image"
-      accessibilityLabel={last ? `Time ahead or behind along the route, ending ${Math.round(last.advantage)} seconds` : 'No comparison data'}
-    >
-      {body}
-    </View>
-  );
-}
-
-const styles = StyleSheet.create({ chart: { overflow: 'hidden' } });
 
 /** Distance per week as bars, oldest on the left; this week (the last bar) in the accent colour. */
 export function WeeklyDistanceChart({ weeks, height = 150 }: { weeks: WeekTotal[]; height?: number }) {

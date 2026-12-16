@@ -18,7 +18,7 @@ export function SegmentedControl<T extends string | number>({
   forceDark?: boolean;
   accessibilityLabel?: string;
 }) {
-  const { colors, dark } = useTheme(forceDark);
+  const { colors } = useTheme(forceDark);
   return (
     <View style={[styles.track, { backgroundColor: colors.fill }]} accessibilityRole="tablist" accessibilityLabel={accessibilityLabel}>
       {options.map((o) => {
@@ -32,10 +32,10 @@ export function SegmentedControl<T extends string | number>({
             accessibilityLabel={o.accessibilityLabel ?? o.label}
             style={[
               styles.segment,
-              selected && [styles.selected, { backgroundColor: dark ? colors.surfaceElevated : colors.surface }],
+              selected && [styles.selected, { backgroundColor: colors.segment }],
             ]}
           >
-            <Text variant="subheadline" weight={selected ? '600' : '500'} forceDark={forceDark} numberOfLines={1}>
+            <Text variant="subheadline" weight={selected ? '600' : '500'} forceDark={forceDark} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.5}>
               {o.label}
             </Text>
           </Pressable>

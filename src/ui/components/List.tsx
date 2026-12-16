@@ -58,6 +58,8 @@ export interface ListRowProps {
   accent?: boolean;
   accessory?: ReactNode;
   disabled?: boolean;
+  /** What VoiceOver says after the title, subtitle and value, for an accessory that shows something. */
+  accessoryLabel?: string;
   accessibilityHint?: string;
 }
 
@@ -74,9 +76,11 @@ export function ListRow({
   accent,
   accessory,
   disabled,
+  accessoryLabel,
   accessibilityHint,
 }: ListRowProps) {
   const { colors } = useTheme();
+  const label = [title, subtitle, value, accessoryLabel].filter(Boolean).join(', ');
   const titleColor = destructive ? colors.danger : accent ? colors.accent : colors.label;
   const content = (pressed: boolean) => (
     <View style={[styles.row, pressed && { backgroundColor: colors.fill }, disabled && { opacity: 0.4 }]}>
@@ -106,7 +110,7 @@ export function ListRow({
   );
   if (!onPress) {
     return (
-      <View accessible accessibilityLabel={[title, subtitle, value].filter(Boolean).join(', ')}>
+      <View accessible accessibilityLabel={label}>
         {content(false)}
       </View>
     );
@@ -116,7 +120,7 @@ export function ListRow({
       onPress={onPress}
       disabled={disabled}
       accessibilityRole="button"
-      accessibilityLabel={[title, subtitle, value].filter(Boolean).join(', ')}
+      accessibilityLabel={label}
       accessibilityHint={accessibilityHint}
     >
       {({ pressed }) => content(pressed)}

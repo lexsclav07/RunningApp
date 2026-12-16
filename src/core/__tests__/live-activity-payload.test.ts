@@ -70,13 +70,19 @@ describe('toLiveActivityPayload', () => {
     expect(p.paceText).toBe('–:––');
   });
 
-  it('baseline primary: behind fills left', () => {
+  it('the unscaled run leads while a target exists: named the reference, behind fills left', () => {
     const p = toLiveActivityPayload(snap({ primary: 'baseline', baselineAdv: -15 }), 'R');
-    expect(p.comparisonLabel).toBe('BASELINE');
+    expect(p.comparisonLabel).toBe('REFERENCE');
     expect(p.deltaText).toBe('−00:15');
     expect(p.deltaSec).toBe(-15);
     expect(p.status).toBe('behind');
     expect(p.barFraction).toBeCloseTo(-0.75, 9); // 15 s on a 20 s scale
+  });
+
+  it('without a target the run you race is the ghost', () => {
+    const p = toLiveActivityPayload(snap({ primary: 'baseline', ghostAdv: null, baselineAdv: 15 }), 'R');
+    expect(p.comparisonLabel).toBe('GHOST');
+    expect(p.deltaSec).toBe(15);
   });
 
   it('no reading yet: dash, no bar', () => {

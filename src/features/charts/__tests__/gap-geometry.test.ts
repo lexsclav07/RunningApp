@@ -47,6 +47,16 @@ describe('gapGeometry', () => {
     expect(g.x(1000)).toBe(305);
   });
 
+  it('a tail carries the fill on at the level of the latest point, and leaves the line alone', () => {
+    const o = { ...box, points: series(0, 10, 15), scale: 30, xMax: 200 };
+    const plain = gapGeometry(o);
+    const g = gapGeometry({ ...o, tail: 20 });
+    expect(g.line).toBe(plain.line);
+    expect(g.last).toEqual({ x: 305, y: 60 });
+    expect(trace(g.area).slice(-3)).toEqual([{ x: 305, y: 60 }, { x: 325, y: 60 }, { x: 325, y: 110 }]);
+    expect(trace(plain.area).slice(-1)).toEqual([{ x: 305, y: 110 }]);
+  });
+
   it('clamps gaps beyond the scale and distances beyond the end', () => {
     const g = gapGeometry({ ...box, points: series(0, 900, 1200, -5000), scale: 600, xMax: 250 });
     expect(g.y(5 * 600)).toBe(10);
@@ -150,6 +160,32 @@ describe('gapGeometry', () => {
     for (const p of points) {
       expect(drawn.some((q) => Math.abs(q.x - g.x(p.d)) < 0.01 && Math.abs(q.y - g.y(p.advantage)) < 0.01)).toBe(true);
     }
+  });
+
+  describe('with room around its peaks', () => {
+    const drawn = (points: GapPoint[], peakRoom?: number) =>
+      trace(gapGeometry({ width: 300, height: 200, points, scale: 10, xMax: 300, peakRoom }).line, 1);
+
+    it('drops the points that nick the highest and the lowest one, and nothing else', () => {
+      const points = [[0, 0], [98.5, 5.9], [100, 6], [101.5, 5.95], [110, 5], [198, -5.9], [200, -6], [300, 1]].map(([d, advantage]) => ({ d, advantage }));
+      expect(drawn(points)).toHaveLength(8);
+      expect(drawn(points, 3)).toEqual([0, 2, 4, 6, 7].map((i) => ({ x: points[i].d, y: 100 - 10 * points[i].advantage })));
+    });
+
+    it('keeps the first and latest points, however close to a peak', () => {
+      const points = [[0, 5], [1, 5.05], [2, 5.1], [150, 0], [298, -6], [299, -5.98], [300, -5.95]].map(([d, advantage]) => ({ d, advantage }));
+      expect(drawn(points, 3).map((p) => p.x)).toEqual([0, 2, 150, 298, 300]);
+    });
+
+    it('keeps a straight drop where you stood still', () => {
+      const points = [[0, 0], [200, 5], [200, 2], [200, -3], [200, -6], [300, -4]].map(([d, advantage]) => ({ d, advantage }));
+      expect(drawn(points, 3)).toEqual(drawn(points));
+    });
+
+    it('copes with one or two points', () => {
+      expect(drawn([{ d: 0, advantage: 1 }, { d: 1, advantage: 1 }], 3)).toHaveLength(2);
+      expect(gapGeometry({ width: 300, height: 200, points: [{ d: 9, advantage: 1 }], scale: 10, xMax: 9, peakRoom: 3 }).last).toEqual({ x: 300, y: 90 });
+    });
   });
 
   it('closes the area along the ghost line', () => {

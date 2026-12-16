@@ -34,10 +34,11 @@ export function Screen({ children, footer }: { children: ReactNode; footer?: Rea
   );
 }
 
-/** Centred message for empty lists. */
-export function EmptyState({ title, message, action }: { title: string; message: string; action?: ReactNode }) {
+/** Centred message for empty lists, under an optional picture. */
+export function EmptyState({ icon, title, message, action }: { icon?: ReactNode; title: string; message: string; action?: ReactNode }) {
   return (
     <View style={styles.empty}>
+      {icon ? <View style={styles.emptyIcon}>{icon}</View> : null}
       <Text variant="title3" align="center">
         {title}
       </Text>
@@ -52,7 +53,7 @@ export function EmptyState({ title, message, action }: { title: string; message:
 /** Small pill label (e.g. "Sample", "SIMULATED"). */
 export function Badge({ label, tone = 'neutral', forceDark }: { label: string; tone?: 'neutral' | 'accent' | 'warning'; forceDark?: boolean }) {
   const { colors } = useTheme(forceDark);
-  const fg = tone === 'accent' ? colors.accent : tone === 'warning' ? colors.warning : colors.secondaryLabel;
+  const fg = tone === 'accent' ? colors.aheadText : tone === 'warning' ? colors.behindText : colors.secondaryLabel;
   return (
     <View style={[styles.badge, { backgroundColor: colors.fill }]}>
       <Text variant="caption2" weight="700" style={{ color: fg, letterSpacing: 0.5 }}>
@@ -66,6 +67,7 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   content: { paddingTop: space.s, paddingBottom: space.huge },
   empty: { alignItems: 'center', gap: space.s, paddingHorizontal: space.xxxl, paddingVertical: space.huge },
+  emptyIcon: { marginBottom: space.m },
   emptyAction: { marginTop: space.l, alignSelf: 'stretch' },
   badge: { borderRadius: 6, paddingHorizontal: 6, paddingVertical: 2, alignSelf: 'flex-start' },
 });

@@ -9,6 +9,9 @@ export const formatDate = (ms: number) => full.format(ms);
 /** "Mon 3 Nov, 7:42 am" */
 export const formatDayTime = (ms: number) => `${day.format(ms)}, ${time.format(ms)}`;
 
+/** "7:42 am" */
+export const formatTime = (ms: number) => time.format(ms);
+
 /** "Today", "Yesterday", "3 days ago", else the date. */
 export function formatRelativeDay(ms: number, now = Date.now()): string {
   const start = (t: number) => new Date(t).setHours(0, 0, 0, 0);

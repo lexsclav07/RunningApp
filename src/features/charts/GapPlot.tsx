@@ -15,8 +15,15 @@ const PEAK_W = 8;
 const YOU_R = 6;
 const HALO_R = 16;
 const DRAW_IN_MS = 600;
+/** Room (pt) around the highest and lowest points of a live line, about its own width. */
+const PEAK_ROOM = 3;
 /** A mini graph's smallest half-range (s), so a level race still looks level. */
 const MINI_MIN_SCALE = 6;
+
+/** A mini graph's half-range (s): it zooms in to the largest gap, within `scale`. */
+export function miniScale(scale: number, { maxAhead, maxBehind }: { maxAhead: number; maxBehind: number }): number {
+  return Math.min(scale, Math.max(MINI_MIN_SCALE, maxAhead, maxBehind));
+}
 
 /**
  * Fill strength by height, 0 = at the ghost line, 1 = at full scale. It starts well above nothing and rises
@@ -65,9 +72,12 @@ export function GapPlot({ points, scale, xMax, height, variant, climbs, dimmed, 
   const geo = gapGeometry({
     points: thin?.points ?? smooth,
     ...size,
-    scale: thin ? Math.min(scale, Math.max(MINI_MIN_SCALE, thin.maxAhead, thin.maxBehind)) : scale,
+    scale: thin ? miniScale(scale, thin) : scale,
     xMax,
     inset,
+    // the live fill runs on into the meter, whose level it shares
+    tail: variant === 'live' ? inset.right : 0,
+    peakRoom: variant === 'live' ? PEAK_ROOM : 0,
   });
   const ready = size.width > 0 && size.height > 0;
   const started = geo.last !== null;

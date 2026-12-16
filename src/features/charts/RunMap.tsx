@@ -6,23 +6,39 @@ import { Text, radius, space, useTheme } from '@/ui';
 
 import { RouteShape } from './Charts';
 
+/** The line up to `d` metres and the rest of it; they share the point at `d`. */
+function splitAt(points: RoutePoint[], d: number): [RoutePoint[], RoutePoint[]] {
+  const i = points.findIndex((p) => p.d >= d);
+  if (i === -1) return [points, []];
+  if (i === 0) return [[], points];
+  const [a, b] = [points[i - 1], points[i]];
+  const t = (d - a.d) / (b.d - a.d);
+  const at = { ...b, d, lat: a.lat + t * (b.lat - a.lat), lon: a.lon + t * (b.lon - a.lon) };
+  return [[...points.slice(0, i), at], [at, ...points.slice(i)]];
+}
+
+const coordinate = (p: { lat: number; lon: number }) => ({ latitude: p.lat, longitude: p.lon });
+
 /** Rough zoom that fits a span of `deg` degrees into ~`pts` points of map width (web-mercator tiles of 256). */
 const zoomFor = (deg: number, pts: number) => Math.log2((pts * 360) / (256 * Math.max(deg, 1e-5)));
 
 /**
  * After-run map: the route on Apple Maps, coloured where the run was ahead (accent), behind (orange) or
- * even (neutral) against `kind`. Map tiles need an internet connection; the coloured line and markers
- * are drawn regardless. Off iOS it falls back to the offline route outline.
+ * even (neutral) against `kind`. Past `ranTo` metres, where an unfinished run stopped, the line is thin
+ * and faint. Map tiles need an internet connection; the line and markers are drawn regardless. Off iOS it
+ * falls back to the offline route outline.
  */
 export function RunMap({
   points,
   series,
   kind,
+  ranTo,
   height = 260,
 }: {
   points: RoutePoint[];
   series: { d: number; advantage: number }[];
   kind: PrimaryComparison | null;
+  ranTo?: number;
   height?: number;
 }) {
   const { colors, dark } = useTheme();
@@ -30,7 +46,8 @@ export function RunMap({
 
   const step = Math.max(1, Math.floor(points.length / 400));
   const thinned = points.filter((_, i) => i % step === 0 || i === points.length - 1);
-  const segments = advantageSegments(thinned, kind ? series : []);
+  const [ran, notRun] = ranTo === undefined ? [thinned, []] : splitAt(thinned, ranTo);
+  const segments = advantageSegments(ran, kind ? series : []);
   const colorOf = { ahead: colors.ahead, behind: colors.behind, even: kind ? colors.secondaryLabel : colors.accent } as const;
 
   const lats = thinned.map((p) => p.lat);
@@ -47,6 +64,7 @@ export function RunMap({
         { c: colors.ahead, t: 'Ahead' },
         { c: colors.behind, t: 'Behind' },
         { c: colors.secondaryLabel, t: 'Even' },
+        ...(notRun.length > 0 ? [{ c: colors.tertiaryLabel, t: 'Not run' }] : []),
       ]
     : [];
 
@@ -57,12 +75,10 @@ export function RunMap({
           style={StyleSheet.absoluteFill}
           cameraPosition={{ coordinates: { latitude: (minLat + maxLat) / 2, longitude: (minLon + maxLon) / 2 }, zoom }}
           colorScheme={dark ? AppleMaps.MapColorScheme.DARK : AppleMaps.MapColorScheme.LIGHT}
-          polylines={segments.map((s, i) => ({
-            id: `seg-${i}`,
-            coordinates: s.coords.map((p) => ({ latitude: p.lat, longitude: p.lon })),
-            color: colorOf[s.side],
-            width: 5,
-          }))}
+          polylines={[
+            ...(notRun.length > 0 ? [{ id: 'not-run', coordinates: notRun.map(coordinate), color: colors.tertiaryLabel, width: 3 }] : []),
+            ...segments.map((s, i) => ({ id: `seg-${i}`, coordinates: s.coords.map(coordinate), color: colorOf[s.side], width: 5 })),
+          ]}
           markers={[
             { id: 'start', coordinates: { latitude: start.lat, longitude: start.lon }, systemImage: loop ? 'flag.checkered' : 'figure.run', title: loop ? 'Start / Finish' : 'Start', tintColor: colors.accent },
             ...(loop ? [] : [{ id: 'finish', coordinates: { latitude: end.lat, longitude: end.lon }, systemImage: 'flag.checkered', title: 'Finish', tintColor: colors.label }]),
@@ -81,9 +97,6 @@ export function RunMap({
               </Text>
             </View>
           ))}
-          <Text variant="caption" color="tertiaryLabel">
-            vs {kind === 'ghost' ? 'ghost' : 'reference'}
-          </Text>
         </View>
       ) : null}
     </View>
@@ -92,7 +105,7 @@ export function RunMap({
 
 const styles = StyleSheet.create({
   map: { borderRadius: radius.s, overflow: 'hidden', borderCurve: 'continuous' },
-  legend: { flexDirection: 'row', alignItems: 'center', gap: space.l, paddingTop: space.s, paddingHorizontal: space.xs },
+  legend: { flexDirection: 'row', flexWrap: 'wrap', alignItems: 'center', columnGap: space.l, rowGap: space.xs, paddingTop: space.s, paddingHorizontal: space.xs },
   legendItem: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
   swatch: { width: 14, height: 4, borderRadius: 2 },
 });

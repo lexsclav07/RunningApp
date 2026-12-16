@@ -15,7 +15,8 @@ export interface LiveActivityPayload {
   deltaText: string;
   deltaSec: number | null;
   status: AdvantageStatus | 'none';
-  comparisonLabel: 'GHOST' | 'BASELINE' | '';
+  /** The run you race is the ghost; the unscaled run, shown while a target exists, is the reference. */
+  comparisonLabel: 'GHOST' | 'REFERENCE' | '';
   /** Bar fill: positive = ahead (right), negative = behind (left), −1…1. */
   barFraction: number;
   distanceText: string;
@@ -38,7 +39,7 @@ export function toLiveActivityPayload(s: LiveSnapshot, routeName: string): LiveA
     deltaText: primary === null ? '' : adv === null ? '—' : formatDelta(adv),
     deltaSec: adv,
     status: reading?.status ?? 'none',
-    comparisonLabel: primary === null ? '' : primary.kind === 'ghost' ? 'GHOST' : 'BASELINE',
+    comparisonLabel: primary === null ? '' : primary.kind === 'baseline' && s.route?.ghost ? 'REFERENCE' : 'GHOST',
     barFraction: bar.side === 'ahead' ? bar.fraction : bar.side === 'behind' ? -bar.fraction : 0,
     distanceText: formatDistance(s.distance),
   };

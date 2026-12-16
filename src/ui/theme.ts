@@ -16,10 +16,15 @@ export interface Palette {
   separator: string;
   fill: string;
   fillStrong: string;
+  /** The selected part of a segmented control. */
+  segment: string;
   accent: string;
   onAccent: string;
   ahead: string;
   behind: string;
+  /** The same two for small text, which needs more contrast in light mode. */
+  aheadText: string;
+  behindText: string;
   danger: string;
   warning: string;
 }
@@ -35,10 +40,13 @@ export const palettes: Record<'light' | 'dark', Palette> = {
     separator: 'rgba(60,60,67,0.29)',
     fill: 'rgba(120,120,128,0.12)',
     fillStrong: 'rgba(120,120,128,0.2)',
+    segment: '#FFFFFF',
     accent: '#00A99D',
     onAccent: '#FFFFFF',
     ahead: '#00A99D',
     behind: '#E07800',
+    aheadText: '#007A71',
+    behindText: '#A85A00',
     danger: '#FF3B30',
     warning: '#FF9500',
   },
@@ -52,10 +60,13 @@ export const palettes: Record<'light' | 'dark', Palette> = {
     separator: 'rgba(84,84,88,0.65)',
     fill: 'rgba(120,120,128,0.24)',
     fillStrong: 'rgba(120,120,128,0.36)',
+    segment: '#636366',
     accent: '#5EE6D0',
     onAccent: '#000000',
     ahead: '#5EE6D0',
     behind: '#FF9F0A',
+    aheadText: '#5EE6D0',
+    behindText: '#FF9F0A',
     danger: '#FF453A',
     warning: '#FF9F0A',
   },

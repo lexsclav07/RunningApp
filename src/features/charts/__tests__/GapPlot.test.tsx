@@ -48,6 +48,15 @@ describe('GapPlot', () => {
     expect(screen.getByText('3.00 km')).toBeTruthy();
   });
 
+  it.each([
+    ['live', 'C'],
+    ['report', 'CC'],
+  ] as const)('%s: the furthest points a trail keeps make no nick in the line', async (variant, curves) => {
+    // 300 m over about 300 pt: the middle point lies within a point of the peak
+    await plot({ variant, xMax: 300, points: [{ d: 0, advantage: 0 }, { d: 299.5, advantage: 9 }, { d: 300, advantage: 9.1 }] });
+    expect((screen.getByTestId('gap-line').props.d as string).match(/C/g)!.join('')).toBe(curves);
+  });
+
   it('labels larger scales in minutes', async () => {
     await plot({ scale: 120 });
     expect(screen.getByText('+2 min')).toBeTruthy();

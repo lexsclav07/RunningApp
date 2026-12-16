@@ -1,6 +1,6 @@
 /** @jest-environment node */
 import { describe, expect, it } from '@jest/globals';
-import { deltaPhrase, formatClock, formatDelta, formatDistance, formatMargin, formatPace, spokenDelta } from '../format';
+import { deltaPhrase, formatClock, formatDelta, formatDistance, formatFinish, formatMargin, formatPace, spokenDelta } from '../format';
 
 const MINUS = '\u2212';
 
@@ -12,6 +12,15 @@ describe('formatClock', () => {
     expect(formatClock(0)).toBe('0:00');
     expect(formatClock(3599.99)).toBe('59:59');
     expect(formatClock(3600)).toBe('1:00:00');
+  });
+});
+
+describe('formatFinish', () => {
+  it('rounds to the nearest second, so it adds up with a margin', () => {
+    expect(formatFinish(1485.6)).toBe('24:46');
+    expect(formatFinish(1485.4)).toBe('24:45');
+    expect(formatFinish(3599.6)).toBe('1:00:00');
+    expect(formatFinish(Number.NaN)).toBe('–:––');
   });
 });
 

@@ -40,6 +40,13 @@ const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v
 const round = (v: number) => Math.round(v * 100) / 100;
 const at = (p: XY) => `${round(p.x)} ${round(p.y)}`;
 
+/** Leaves out points closer than `room` pt to the highest or the lowest one, which would nick the line there. */
+function clearPeaks(p: XY[], room: number): XY[] {
+  if (!(room > 0) || p.length < 3) return p;
+  const tips = [p.reduce((a, b) => (b.y < a.y ? b : a)), p.reduce((a, b) => (b.y > a.y ? b : a))];
+  return p.filter((q, i) => i === 0 || i === p.length - 1 || tips.includes(q) || tips.every((t) => Math.hypot(q.x - t.x, q.y - t.y) >= room));
+}
+
 /**
  * Tangents (dy/dx) of a monotone cubic through points whose x strictly increases (Fritsch–Carlson, 1980):
  * flat at every peak and dip, and limited so the curve never leaves the range of its two end points.
@@ -96,7 +103,9 @@ function linePath(p: readonly XY[]): string {
 
 /**
  * Draws a gap series in a width × height box: x is route progress from 0 to `xMax` (m), y the gap from
- * −scale (bottom) to +scale (top) with the ghost line in the middle. Unreadable points are left out.
+ * −scale (bottom) to +scale (top) with the ghost line in the middle. Unreadable points are left out. The area
+ * runs on level with the latest point for `tail` pt, to whatever stands beside the plot. `peakRoom` (pt) is for a
+ * gapTrail: its furthest points can lie right beside a regular one.
  */
 export function gapGeometry({
   points,
@@ -105,6 +114,8 @@ export function gapGeometry({
   scale,
   xMax,
   inset = NO_INSET,
+  tail = 0,
+  peakRoom = 0,
 }: {
   points: readonly GapPoint[];
   width: number;
@@ -112,6 +123,8 @@ export function gapGeometry({
   scale: number;
   xMax: number;
   inset?: PlotInset;
+  tail?: number;
+  peakRoom?: number;
 }): GapGeometry {
   const w = Math.max(0, width - inset.left - inset.right);
   const half = Math.max(0, height - inset.top - inset.bottom) / 2;
@@ -128,8 +141,10 @@ export function gapGeometry({
   }
   const last = xy.length > 0 ? xy[xy.length - 1] : null;
   if (!last || xy.length < 2) return { line: '', area: '', zeroY, last, x, y };
-  const line = linePath(xy);
-  const area = `M${at({ x: xy[0].x, y: zeroY })}L${line.slice(1)}L${at({ x: last.x, y: zeroY })}Z`;
+  const line = linePath(clearPeaks(xy, peakRoom));
+  const end = last.x + tail;
+  const level = tail > 0 ? `L${at({ x: end, y: last.y })}` : '';
+  const area = `M${at({ x: xy[0].x, y: zeroY })}L${line.slice(1)}${level}L${at({ x: end, y: zeroY })}Z`;
   return { line, area, zeroY, last, x, y };
 }
 
@@ -153,8 +168,8 @@ export function steady(points: readonly GapPoint[]): readonly GapPoint[] {
 export const scaleLabel = (scale: number) => (scale < 60 ? `${scale} s` : `${scale / 60} min`);
 
 const KM_STEPS = [1, 2, 5, 10, 20, 50, 100];
-/** Room (pt) a kilometre label needs. */
-const KM_ROOM = 30;
+/** Room (pt) a kilometre label needs: "9" beside "10 km", in large text. */
+const KM_ROOM = 34;
 
 /** Kilometre marks (m) for a route of `length` m drawn `width` pt wide, as close together as labels fit. */
 export function kmTicks(length: number, width: number): number[] {

@@ -684,7 +684,7 @@ describe('#15 "Baseline and ghost-target comparisons remain distinct."', () => {
     expect(toLiveActivityPayload(last, 'Loop').deltaSec).toBe(last.route!.ghost!.advantage);
     run.session.setPrimary('baseline');
     const switched = run.session.snapshot();
-    expect(toLiveActivityPayload(switched, 'Loop').comparisonLabel).toBe('BASELINE');
+    expect(toLiveActivityPayload(switched, 'Loop').comparisonLabel).toBe('REFERENCE');
     expect(toLiveActivityPayload(switched, 'Loop').deltaSec).toBe(last.route!.baseline!.advantage);
     expect(switched.route!.ghost).toEqual(last.route!.ghost);
   });
