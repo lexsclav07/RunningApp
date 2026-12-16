@@ -1,91 +1,207 @@
 import { StyleSheet, View } from 'react-native';
 
-import { formatClock, formatDelta, formatDistance, formatPace, type SplitResult } from '@/core';
-import type { RouteRecord, RunRecord } from '@/data';
-import { AdvantageChart } from '@/features/charts/Charts';
+import { DEAD_HEAT_SEC, formatClock, formatDelta, formatDistance, formatFinish, formatPace, gapScale, gapTrail, raceResult, type GapPoint, type RaceResult, type SplitResult } from '@/core';
+import type { PersistedRunConfig, RouteRecord, RunRecord } from '@/data';
+import { GapPlot, gapSummary } from '@/features/charts/GapPlot';
 import { RunMap } from '@/features/charts/RunMap';
-import { useRuns } from '@/state/data-store';
-import { Badge, ListRow, ListSection, Text, fonts, numeric, space, useTheme } from '@/ui';
+import { useRunRecord, useRuns } from '@/state/data-store';
+import { Badge, GhostMark, ListRow, ListSection, Text, fonts, numeric, space, useTheme } from '@/ui';
 import { formatDayTime } from '@/ui/dates';
 
+import { facts } from './facts';
+import { raceSeries, verdict } from './race';
 import { recordName, recordsSetByRun } from './records';
 
-/** What the run's baseline comparison was against. */
-const OPPONENT_TITLE = { reference: 'Reference Run', best: 'Your Best Run', latest: 'Your Last Run' } as const;
+/** The earlier run that was raced, as a row title and within a sentence. */
+const RACED_TITLE = { reference: 'Reference Run', best: 'Your Best Run', latest: 'Your Last Run' } as const;
+const RACED_NAME = { reference: 'reference run', best: 'best run', latest: 'last run' } as const;
 
-function SplitRow({ s }: { s: SplitResult }) {
-  const { colors } = useTheme();
-  const tone = s.splitDiff >= 0 ? colors.ahead : colors.behind;
+const GRAPH_HEIGHT = 180;
+/** Largest text in the splits table: four columns have to fit. */
+const TABLE_TEXT = 1.4;
+
+/** Which ghost it was: "target 24:30", or without a target "25:02 reference run", without its time if that run was deleted. */
+function ghostName(config: PersistedRunConfig, racedSec: number | null): string {
+  if (config.targetFinishSec !== null) return `target ${formatFinish(config.targetFinishSec)}`;
+  const name = RACED_NAME[config.opponent ?? 'reference'];
+  return racedSec === null ? name : `${formatFinish(racedSec)} ${name}`;
+}
+
+/** A gap's text colour; grey when it shows as 00:00. */
+const gapColor = (gap: number) => (Math.abs(gap) < DEAD_HEAT_SEC ? 'secondaryLabel' : gap > 0 ? 'aheadText' : 'behindText');
+
+interface Comparison { title: string; time: string | undefined; gap: number }
+
+/**
+ * The run's other final gaps (s). The verdict has given the one to the ghost, so that's listed only
+ * without a verdict; and when the run raced was also the previous best, it's listed once. A gap between
+ * two finish times is taken from the times as shown, to the second, so that they add up.
+ */
+function comparisons(run: RunRecord, racedSec: number | null, hasVerdict: boolean): Comparison[] {
+  const r = run.summary?.route;
+  if (!r) return [];
+  const toRaced = r.baselineFinalAdvantage;
+  const hasTarget = r.ghostFinalAdvantage !== null;
+  const toGhost = r.ghostFinalAdvantage ?? toRaced;
+  const finish = r.completed ? r.finishSec : null;
+  const shownGap = (earlier: number) => Math.round(earlier) - Math.round(finish!);
+  const best = finish !== null ? (r.previousBestSec ?? null) : null;
+  const toBest = best !== null ? best - finish! : null;
+  const racedBest = toBest !== null && toRaced !== null && Math.abs(toBest - toRaced) < DEAD_HEAT_SEC;
+  const rows: Comparison[] = [];
+  if (!hasVerdict && toGhost !== null) {
+    const name = ghostName(run.config, racedSec);
+    rows.push({ title: 'Your Ghost', time: name[0].toUpperCase() + name.slice(1), gap: toGhost });
+  }
+  if (hasTarget && toRaced !== null && !racedBest) {
+    rows.push({ title: RACED_TITLE[run.config.opponent ?? 'reference'], time: racedSec !== null ? formatFinish(racedSec) : undefined, gap: finish === null ? toRaced : shownGap(racedSec ?? finish + toRaced) });
+  }
+  if (best !== null && (hasTarget || !racedBest)) rows.push({ title: 'Your Previous Best', time: formatFinish(best), gap: shownGap(best) });
+  return rows;
+}
+
+/** Who won, by how much, and against which ghost. */
+function Verdict({ result, ghost }: { result: RaceResult; ghost: string | null }) {
+  const text = verdict(result);
+  const color = { won: 'aheadText', lost: 'behindText', tie: 'label' }[result.outcome];
   return (
-    <View
-      style={styles.split}
-      accessible
-      accessibilityLabel={`${formatDistance(s.d)}: split ${formatClock(s.actualSplit)}, target ${formatClock(s.targetSplit)}, ${formatDelta(s.cumulativeDiff)} overall`}
-    >
-      <Text variant="subheadline" numeric style={styles.splitD}>
-        {formatDistance(s.d)}
+    <View style={styles.verdict} accessible accessibilityRole="header" accessibilityLabel={[text, ghost].filter(Boolean).join(', ')}>
+      <Text variant="largeTitle" align="center" color={color} numeric maxFontSizeMultiplier={1.4} style={styles.verdictText}>
+        {/* keeps "by 0:14" on one line */}
+        {text.replace(/ by /, ' by\u00a0')}
       </Text>
-      <Text variant="subheadline" numeric style={styles.splitCol}>
-        {formatClock(s.actualSplit)}
-      </Text>
-      <Text variant="subheadline" numeric color="secondaryLabel" style={styles.splitCol}>
-        {formatClock(s.targetSplit)}
-      </Text>
-      <Text variant="subheadline" numeric weight="600" style={[styles.splitCol, { color: tone }]}>
-        {formatDelta(s.cumulativeDiff)}
-      </Text>
+      <View style={styles.ghost}>
+        <GhostMark size={24} />
+        <Text variant="subheadline" color="secondaryLabel" numeric maxFontSizeMultiplier={1.4} style={styles.ghostName}>
+          {ghost ?? ' '}
+        </Text>
+      </View>
     </View>
   );
 }
 
-/** Finish, comparisons, splits and the ahead/behind chart for one completed run. */
-export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord | null }) {
+/** The whole race: the gap to the ghost from the start to the finish, or to where the run ended. Holds its place while the route loads. */
+function RaceGraph({ series, route }: { series: GapPoint[]; route: RouteRecord | undefined }) {
+  if (!route) return <View style={[styles.graph, { height: GRAPH_HEIGHT }]} />;
+  const extremes = gapTrail(series);
+  const current = series[series.length - 1].advantage;
+  return (
+    <View style={styles.graph}>
+      <GapPlot
+        variant="report"
+        height={GRAPH_HEIGHT}
+        points={series}
+        scale={gapScale(extremes, current)}
+        xMax={route.geometry.length}
+        climbs={route.climbs}
+        drawIn
+        accessibilityLabel={gapSummary({ ...extremes, current })}
+      />
+    </View>
+  );
+}
+
+/** One checkpoint. `raced` adds the ghost's split and the overall gap. */
+function SplitRow({ s, raced }: { s: SplitResult; raced: boolean }) {
+  const spoken = [`split ${formatClock(s.actualSplit)}`, ...(raced ? [`ghost ${formatClock(s.targetSplit)}`, `${formatDelta(s.cumulativeDiff)} overall`] : [])];
+  return (
+    <View style={styles.split} accessible accessibilityLabel={`${formatDistance(s.d)}: ${spoken.join(', ')}`}>
+      <Text variant="subheadline" numeric maxFontSizeMultiplier={TABLE_TEXT} style={styles.splitD}>
+        {formatDistance(s.d)}
+      </Text>
+      <Text variant="subheadline" numeric maxFontSizeMultiplier={TABLE_TEXT} style={styles.splitCol}>
+        {formatClock(s.actualSplit)}
+      </Text>
+      {raced ? (
+        <>
+          <Text variant="subheadline" numeric color="secondaryLabel" maxFontSizeMultiplier={TABLE_TEXT} style={styles.splitCol}>
+            {formatClock(s.targetSplit)}
+          </Text>
+          <Text variant="subheadline" color={gapColor(s.cumulativeDiff)} numeric weight="600" maxFontSizeMultiplier={TABLE_TEXT} style={[styles.splitCol, styles.splitGap]}>
+            {formatDelta(s.cumulativeDiff)}
+          </Text>
+        </>
+      ) : null}
+    </View>
+  );
+}
+
+/**
+ * One completed run: the race result first, then comparisons, the run itself and its splits. `route` is
+ * undefined while it loads and null when it no longer exists (a backup can restore a run without its route).
+ */
+export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord | null | undefined }) {
   const { colors } = useTheme();
   const { data: allRuns } = useRuns();
+  const opponent = useRunRecord(run.config.referenceRunId ?? undefined);
   const s = run.summary;
   if (!s) return null;
   const r = s.route;
   const headline = r?.finishSec ?? s.runSec;
-  const ghostSeries = r && r.ghostSeries.length > 1 ? r.ghostSeries : null;
+  const result = raceResult(run);
+  // a recording is only ever measured against itself
+  const raced = run.mode === 'route';
+  const series = raced ? raceSeries(run) : [];
+  const racedSec = opponent.data?.finishSec ?? null;
+  const name = ghostName(run.config, racedSec);
+  // blank while its time loads, so the line doesn't change under the reader
+  const ghost = run.config.targetFinishSec !== null ? name : opponent.loading && opponent.data === undefined ? null : `your ${name}`;
   const previousBest = r?.completed && r.finishSec !== null && r.previousBestSec != null ? r.previousBestSec : null;
-  const newRouteBest = previousBest !== null && r!.finishSec! < previousBest;
+  // simulated runs never set records
+  const newRouteBest = (run.source === 'gps' || run.isSample) && previousBest !== null && r!.finishSec! < previousBest;
+  const compared = raced ? comparisons(run, racedSec, !!result) : [];
+  const timeLabel = !r ? ['Time', 'TIME'] : r.completed ? ['Finish time', 'FINISH TIME'] : ['Route not completed, run time', 'ROUTE NOT COMPLETED'];
+  const badges: { label: string; tone?: 'accent' | 'warning' }[] = [
+    ...(newRouteBest ? [{ label: 'New Route Best', tone: 'accent' as const }] : []),
+    ...(run.source === 'simulated' ? [{ label: 'Simulated' }] : []),
+    ...(run.isSample ? [{ label: 'Sample' }] : []),
+  ];
   const records = allRuns ? recordsSetByRun(run, allRuns) : null;
   const efforts = s.bestEfforts ?? [];
   const kms = !r || r.splits.length === 0 ? (s.kmSplits ?? []) : [];
   const fastestKm = kms.length > 1 ? kms.indexOf(Math.min(...kms)) : -1;
   return (
     <>
-      <View style={styles.hero} accessible accessibilityLabel={`${r ? (r.completed ? 'Finish time' : 'Run time, route not completed') : 'Time'} ${formatClock(headline)}`}>
-        <Text variant="footnote" color="secondaryLabel" weight="600" style={styles.caps}>
-          {r ? (r.completed ? 'FINISH TIME' : 'ROUTE NOT COMPLETED') : 'TIME'}
-        </Text>
-        <Text style={[styles.time, numeric, { color: colors.label }]}>{formatClock(headline)}</Text>
-        <View style={styles.badges}>
-          <Text variant="footnote" color="secondaryLabel">
-            {formatDayTime(run.startedAt)}
+      <View style={styles.hero}>
+        {result ? <Verdict result={result} ghost={ghost} /> : null}
+        <View style={styles.finish} accessible accessibilityLabel={[`${timeLabel[0]} ${formatFinish(headline)}`, formatDayTime(run.startedAt), ...badges.map((b) => b.label)].join(', ')}>
+          <Text variant="footnote" color="secondaryLabel" weight="600" style={styles.caps}>
+            {timeLabel[1]}
           </Text>
-          {newRouteBest ? <Badge label="New Route Best" tone="accent" /> : null}
-          {run.source === 'simulated' ? <Badge label="Simulated" tone="warning" /> : null}
-          {run.isSample ? <Badge label="Sample" /> : null}
+          <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.4} style={[styles.time, result && styles.timeBelowVerdict, numeric]}>
+            {formatFinish(headline)}
+          </Text>
+          <View style={styles.when}>
+            <Text variant="footnote" color="secondaryLabel">
+              {formatDayTime(run.startedAt)}
+            </Text>
+            {badges.length > 0 ? (
+              <View style={styles.badges}>
+                {badges.map((b) => (
+                  <Badge key={b.label} {...b} />
+                ))}
+              </View>
+            ) : null}
+          </View>
         </View>
+        {series.length > 0 && route !== null ? <RaceGraph series={series} route={route} /> : null}
       </View>
 
-      {r && (r.baselineFinalAdvantage !== null || r.ghostFinalAdvantage !== null) ? (
-        <ListSection header="Compared With">
-          {r.baselineFinalAdvantage !== null ? (
-            <ListRow title={OPPONENT_TITLE[run.config.opponent ?? 'reference']} value={formatDelta(r.baselineFinalAdvantage)} numericValue />
-          ) : null}
-          {r.ghostFinalAdvantage !== null ? <ListRow title="Ghost Target" value={formatDelta(r.ghostFinalAdvantage)} numericValue /> : null}
-          {previousBest !== null ? (
+      {compared.length > 0 ? (
+        <ListSection header="Compared With" footer={`Ahead (+) or behind (−) ${result ? 'at the finish' : 'where this run ended'}.`}>
+          {compared.map((c) => (
             <ListRow
-              icon={newRouteBest ? 'star.fill' : undefined}
-              iconColor={colors.accent}
-              title="Your Previous Best"
-              subtitle={formatClock(previousBest)}
-              value={formatDelta(previousBest - r.finishSec!)}
-              numericValue
+              key={c.title}
+              title={c.title}
+              subtitle={c.time}
+              accessory={
+                <Text color={gapColor(c.gap)} numeric weight="600" numberOfLines={1}>
+                  {formatDelta(c.gap)}
+                </Text>
+              }
+              accessoryLabel={formatDelta(c.gap)}
             />
-          ) : null}
+          ))}
         </ListSection>
       ) : null}
 
@@ -119,7 +235,7 @@ export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord |
                 icon={pr ? 'star.fill' : 'stopwatch'}
                 iconColor={pr ? colors.accent : colors.secondaryLabel}
                 title={recordName(e.distance)}
-                subtitle={[`${formatPace((e.sec / e.distance) * 1000)} /km`, pr ? 'Personal record' : null].filter(Boolean).join(' · ')}
+                subtitle={facts(`${formatPace((e.sec / e.distance) * 1000)} /km`, pr ? 'Personal record' : null)}
                 value={formatClock(e.sec)}
                 numericValue
               />
@@ -138,21 +254,9 @@ export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord |
       ) : null}
 
       {r && route ? (
-        <ListSection header="Map" footer="Map tiles need an internet connection. The coloured line shows where you gained or lost time.">
-          <View style={styles.chart}>
-            <RunMap
-              points={route.geometry.points}
-              series={ghostSeries ?? r.baselineSeries}
-              kind={run.mode === 'record' ? null : ghostSeries ? 'ghost' : 'baseline'}
-            />
-          </View>
-        </ListSection>
-      ) : null}
-
-      {r && r.baselineSeries.length > 1 && route ? (
-        <ListSection header={ghostSeries ? 'Ahead / Behind Ghost' : 'Ahead / Behind Reference'}>
-          <View style={styles.chart}>
-            <AdvantageChart series={ghostSeries ?? r.baselineSeries} length={route.geometry.length} />
+        <ListSection header="Map" footer={`Map tiles need an internet connection.${series.length > 0 ? ` The coloured line shows where you were ahead or behind${r.completed ? '' : ', up to where you stopped'}.` : ''}`}>
+          <View style={styles.map}>
+            <RunMap points={route.geometry.points} series={series} kind={series.length > 0 ? 'ghost' : null} ranTo={r.completed ? undefined : series.at(-1)?.d} />
           </View>
         </ListSection>
       ) : null}
@@ -167,12 +271,11 @@ export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord |
                 icon={c.isBest ? 'star.fill' : 'mountain.2'}
                 iconColor={c.isBest ? colors.accent : colors.secondaryLabel}
                 title={`Hill ${c.index + 1}`}
-                subtitle={[
-                  hill ? `${Math.round(hill.endD - hill.startD)} m · ${Math.round(hill.gain)} m up` : null,
+                subtitle={facts(
+                  hill ? `${Math.round(hill.endD - hill.startD)} m` : null,
+                  hill ? `${Math.round(hill.gain)} m up` : null,
                   c.isBest ? 'Best on this hill' : c.bestSec !== null ? `Best ${formatClock(c.bestSec)}` : 'First time',
-                ]
-                  .filter(Boolean)
-                  .join(' · ')}
+                )}
                 value={formatClock(c.sec)}
                 numericValue
               />
@@ -182,16 +285,30 @@ export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord |
       ) : null}
 
       {r && r.splits.length > 0 ? (
-        <ListSection header="Splits" footer="Split, target split, and overall time ahead (+) or behind (−) at each checkpoint.">
+        <ListSection
+          header="Splits"
+          footer={
+            raced
+              ? 'Your split, your ghost’s split, and your overall time ahead (+) or behind (−) at each checkpoint.'
+              : 'Your time from each checkpoint to the next.'
+          }
+        >
           <View style={styles.split}>
-            {['', 'SPLIT', 'TARGET', 'OVERALL'].map((h, i) => (
-              <Text key={h || i} variant="caption2" color="secondaryLabel" weight="600" style={i === 0 ? styles.splitD : styles.splitCol}>
+            {['', 'SPLIT', ...(raced ? ['GHOST', 'OVERALL'] : [])].map((h, i) => (
+              <Text
+                key={h || i}
+                variant="caption2"
+                color="secondaryLabel"
+                weight="600"
+                maxFontSizeMultiplier={TABLE_TEXT}
+                style={i === 0 ? styles.splitD : [styles.splitCol, i === 3 && styles.splitGap]}
+              >
                 {h}
               </Text>
             ))}
           </View>
           {r.splits.map((sp) => (
-            <SplitRow key={sp.index} s={sp} />
+            <SplitRow key={sp.index} s={sp} raced={raced} />
           ))}
         </ListSection>
       ) : null}
@@ -200,12 +317,21 @@ export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord |
 }
 
 const styles = StyleSheet.create({
-  hero: { alignItems: 'center', paddingTop: space.l, paddingBottom: space.xxl, gap: space.xxs },
+  hero: { alignItems: 'center', paddingTop: space.l, paddingHorizontal: space.l, paddingBottom: space.xxl, gap: space.xl },
+  verdict: { alignItems: 'center', gap: space.xs },
+  verdictText: { fontFamily: fonts.rounded },
+  ghost: { flexDirection: 'row', alignItems: 'center', gap: space.xs },
+  ghostName: { flexShrink: 1 },
+  finish: { alignItems: 'center', alignSelf: 'stretch', gap: space.xxs },
   caps: { letterSpacing: 1 },
   time: { fontFamily: fonts.rounded, fontSize: 64, lineHeight: 72, fontWeight: '600' },
-  badges: { flexDirection: 'row', alignItems: 'center', gap: space.s },
-  chart: { padding: space.m },
+  timeBelowVerdict: { fontSize: 34, lineHeight: 41 },
+  when: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', columnGap: space.s, rowGap: space.xs },
+  badges: { flexShrink: 1, flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', columnGap: space.s, rowGap: space.xs },
+  graph: { alignSelf: 'stretch' },
+  map: { padding: space.m },
   split: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.l, paddingVertical: space.s + 1 },
-  splitD: { flex: 1.2 },
-  splitCol: { flex: 1, textAlign: 'right' },
+  splitD: { flex: 1.25 },
+  splitCol: { flex: 0.8, textAlign: 'right' },
+  splitGap: { flex: 1.15 },
 });

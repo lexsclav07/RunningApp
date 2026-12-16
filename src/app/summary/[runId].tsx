@@ -2,7 +2,7 @@ import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Alert, StyleSheet, TextInput, View } from 'react-native';
 
-import { buildRouteFromRecording, formatClock, formatDistance } from '@/core';
+import { buildRouteFromRecording, formatDistance, formatFinish } from '@/core';
 import { createRouteFromRun, deleteRun, getRunEvents, setReferenceRun } from '@/data';
 import { RunNotes } from '@/features/runs/RunNotes';
 import { RunReport } from '@/features/runs/RunReport';
@@ -64,8 +64,8 @@ export default function Summary() {
             Name Your Route
           </Text>
           <Text variant="subheadline" color="secondaryLabel" align="center">
-            {run.summary ? `${formatDistance(run.summary.distance)} in ${formatClock(run.summary.runSec)}. ` : ''}
-            This run becomes the reference that future runs are compared against.
+            {run.summary ? `${formatDistance(run.summary.distance)} in ${formatFinish(run.summary.runSec)}. ` : ''}
+            This run becomes your ghost, and every run after races it.
           </Text>
         </View>
         <ListSection>
@@ -94,7 +94,7 @@ export default function Summary() {
   return (
     <Screen>
       {header}
-      <RunReport run={run} route={route ?? null} />
+      <RunReport run={run} route={route} />
       <RunNotes key={run.id} run={run} />
       {canBeReference ? (
         <ListSection footer="Future runs on this route will be compared with this run. Your original baseline is kept.">

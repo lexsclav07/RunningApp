@@ -15,7 +15,7 @@ export default function RunDetail() {
   const { data: run } = useRunRecord(runId);
   const { data: route } = useRoute(run?.routeId ?? undefined);
   const mutate = useMutation();
-  const header = <Stack.Screen options={{ headerShown: true, title: run ? formatDay(run.startedAt) : 'Run', headerRight: () => <Button variant="plain" title="Done" onPress={() => router.back()} /> }} />;
+  const header = <Stack.Screen options={{ headerShown: true, title: run && route !== undefined ? (route?.name ?? formatDay(run.startedAt)) : 'Run', headerRight: () => <Button variant="plain" title="Done" onPress={() => router.back()} /> }} />;
   if (!run) return <Screen>{header}</Screen>;
 
   const completed = !!run.summary?.route?.completed;
@@ -50,7 +50,7 @@ export default function RunDetail() {
   return (
     <Screen>
       {header}
-      <RunReport run={run} route={route ?? null} />
+      <RunReport run={run} route={route} />
       <RunNotes key={run.id} run={run} />
       {route ? (
         <ListSection footer={completed ? undefined : 'Only a run that completed the whole route can be a reference.'}>
