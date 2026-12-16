@@ -45,7 +45,7 @@ From three mockups they chose **a gap graph with a meter**: a line tracing the g
 
 ## Approaches (how to draw it)
 
-1. **SVG paths + Reanimated (chosen).** Both are already installed and react-native-svg is already used for every chart. The graph is SVG paths with gradient fills; the meter, the number and the flash animate with Reanimated on the UI thread. Trade-off: SVG redraws on the JS thread. At about 1 Hz with ≤ 160 points that's cheap.
+1. **SVG paths + native animation (chosen).** *Refined in the plan: React Native's own `Animated` with the native driver replaces Reanimated, because the app already uses it, it also runs on the UI thread, and it needs no test mocks. Read "Reanimated" below that way.* Both are already installed and react-native-svg is already used for every chart. The graph is SVG paths with gradient fills; the meter, the number and the flash animate with Reanimated on the UI thread. Trade-off: SVG redraws on the JS thread. At about 1 Hz with ≤ 160 points that's cheap.
 2. **Skia (`@shopify/react-native-skia`).** GPU drawing, real glow and blur effects, the smoothest animation. Rejected: it's a new native package (new dev build, bigger app), against the constraint above.
 3. **Plain Views.** No curves or gradients, so it can't look like the chosen mockup. Rejected.
 
@@ -167,7 +167,7 @@ The other sections (Compared With, Run, Best Efforts, Kilometres, Map, Hills, Sp
 
 **Race result rules** (pure, in `src/core`, tested):
 - A run has a result only if it completed the route and has a final advantage.
-- **The route's original recording never has a result** (builder check, my call). Once saved as a route, its summary is a replay against itself, with a final advantage of about 0, so the rule above would make it a "dead heat". So the helper needs the run's mode and id and the route's `baselineRunId`, not just the summary. A recording run, or the run that is the route's baseline, has no result.
+- **A recording never has a result** (builder check, refined in the plan). Once saved as a route, a recording's summary is a replay against itself, with a final advantage of about 0, so the rule above would make it a "dead heat". Runs with `mode: 'record'` are excluded. A route run later promoted to baseline keeps its result, because it was a real race.
 - The comparison used: the ghost if `ghostFinalAdvantage` isn't null, otherwise `baselineFinalAdvantage`.
 - margin ≥ +0.5 s → won; margin ≤ −0.5 s → lost; otherwise dead heat.
 - **Where results show vs what counts** (builder check, my call):
