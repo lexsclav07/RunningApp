@@ -33,12 +33,15 @@ The layers depend on each other in this order only: `src/core` ‚Üê `src/data` ‚Ü
   - A `TimeProfile` maps route progress (m) to run time (s). Advantage = `timeAt(profile, progress) ‚àí runSec`, positive = ahead. The ghost is `ghostProfile(reference, target, negativeSplitPercent)`: `scaleProfile` when even, otherwise the reference tilted to start slower and finish faster first.
   - Units: fix timestamps are epoch **ms**; every duration is **seconds**. `runSec` excludes manual pauses and, when the run has `autoPause` on (`auto-pause.ts`), detected stops; it is used for all comparisons and never goes backwards. The finish time is the route-end crossing, not the moment Finish was tapped.
   - `sim/` holds the deterministic GPS simulator used by tests and by the app's sample data.
+  - The race: `gap.ts` (the live trail of the gap, thinned so drawn points stay put as the run grows, and the scale the graph and meter share), `passing.ts` (you passed the ghost or it passed you) and `race.ts` (who won).
+  - Finish times use `formatFinish` (nearest second) on every screen; the running clock uses `formatClock` (floored).
 - **`src/data`: SQLite.** It works through the `SqlDb` interface: expo-sqlite in the app (`expo-db.ts`), `node:sqlite` in tests (`testing/node-sqlite.ts`). Migrations are keyed to `PRAGMA user_version` in `schema.ts`; append new ones, never edit shipped ones.
   - Runs store raw fixes and markers. Summaries are derived data.
   - A route has an original `baselineRunId`, which only `replaceBaseline` changes, and a separately chosen `referenceRunId`.
   - Backups (`backup.ts`): `exportBackup` writes every route and completed run with raw events; `parseBackup` checks a file; `importBackup` only adds missing ids, in one transaction.
 - **`src/state`.**
   - `RunController` owns the active run. It applies GPS batches, flushes events to SQLite every 5 s or 10 events, recovers by replay, and drives cues, keep-awake and the Live Activity. Every operation goes through one queue.
+  - Each published state carries the race for the screen: `trail`, `gapScale`, `lastPass`, `targetFinishSec` and `referenceFinishSec`.
   - It's platform-free and tested with fakes. `controller-instance.ts` wires it to device services.
   - `data-store.tsx` provides query hooks that refetch on `emitDataChanged()`.
   - `pending-start.ts` hands a run waiting for its countdown from the Run tab to `live.tsx`, which counts down and then starts it in place.
@@ -51,6 +54,10 @@ The layers depend on each other in this order only: `src/core` ‚Üê `src/data` ‚Ü
 - **UI.**
   - `src/ui` holds the design tokens (`theme.ts`: iOS semantic colours, a mint accent, an orange "behind" colour, the iOS type scale) and shared components.
   - The run screen (`src/app/live.tsx`) is dark by default: it wraps itself in `<ForceDark>` from the "Dark Run Screen" setting, and run components call plain `useTheme()` so they inherit it.
+  - Naming: whatever you race is "your ghost". "Reference" appears on the run screen only for the unscaled run when a target also exists. "Baseline" is only a route's original run.
+  - `GapPlot` (`src/features/charts`) draws every gap graph: `live`, `report` and `mini`. Its geometry is pure, in `gap-geometry.ts`. `GapHero` and `GapMeter` (`src/features/run`) build the run screen around it, and the meter must use the plot's `PLOT_INSETS` to stay level with it.
+  - `src/features/runs/race.ts` holds the race wording and the rule for the ghost record: simulated runs show a result but never count.
+  - Small ahead/behind text uses `aheadText`/`behindText`, which stay readable in light mode.
   - Changing numbers use `numeric` (tabular figures) and `fonts.rounded`.
   - Ahead/behind must never rely on colour alone: use the sign, the bar direction and words.
 

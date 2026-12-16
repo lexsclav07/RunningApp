@@ -1,9 +1,11 @@
 # Ghost Pace
 
-An iPhone running app for improving your time on routes you run regularly. Your first run of a route records it. On every later run, Ghost Pace matches your position along the route and tells you, second by second, how far ahead of or behind you are:
+An iPhone running app for racing your own ghost on routes you run regularly. Your first run of a route records it and becomes your ghost. On every later run, Ghost Pace matches your position along the route and draws the gap between you and your ghost as you run: above the line you're ahead, below it you're behind.
 
-- your **reference run**: what you ran last time at this exact point of the route;
-- a **ghost target**: your reference run scaled to a target finish time, so it keeps your pacing on the hills.
+- **With no target,** your ghost is an earlier run as you ran it: your reference, your best or your last run.
+- **With a target time,** your ghost is that run scaled to the target, so it keeps your pacing on the hills.
+
+Afterwards you see who won and by how much, and History keeps your wins and losses on every route.
 
 Everything works offline and stays on the phone. There is no account, server or subscription.
 
@@ -13,7 +15,9 @@ Everything works offline and stays on the phone. There is no account, server or 
 | --- | --- |
 | Route matching, ghost pacing, splits, required pace, projected finish | Implemented and tested on simulated GPS (loops, out-and-backs, hairpins, noise, gaps, pauses) |
 | Background GPS with the phone locked | Implemented (background location task, "Always" permission flow, crash recovery); **needs a real iPhone run to confirm** |
-| Run screen, routes, history, settings | Implemented; layout not yet checked on a device |
+| Run screen: live gap graph with a meter, and a flash when you pass your ghost or it passes you | Implemented and tested; layout checked in a browser preview from iPhone SE to Pro Max size, dark, light and large text. **Check on device** |
+| "Race your ghost" card, race result and graph after a run, wins and losses in History | Implemented and tested; layout checked the same way |
+| Routes, settings | Implemented; layout not yet checked on a device |
 | Spoken cues and haptics | Implemented; spoken cues with the screen locked **need on-device confirmation** |
 | Lock Screen Live Activity and Dynamic Island | Implemented with `expo-widgets`; **only visible on a real iPhone** |
 | Hill segment bests (best time per climb, "Best on this hill" cue) | Implemented and tested on simulated runs |
@@ -87,7 +91,7 @@ The free EAS plan allows 15 iOS builds a month, at low priority.
 Things that can't be verified without the device:
 
 1. Record a route with the phone **locked in your pocket**. Grant **Always** location when asked (you'll see the blue location indicator). Then check that the route looks right.
-2. Run the route again with a ghost target. Check that the gap and the bar respond sensibly, especially on the hills.
+2. Run the route again with a ghost target. Check that the gap graph and the meter move sensibly, especially on the hills, and that you can read them at arm's length. When you pass your ghost, the screen should flash and the phone should tap.
 3. Pause, wait, resume: the gap should not jump.
 4. Spoken cues with the screen locked (checkpoints, "Hill ahead", status changes).
 5. The Live Activity on the Lock Screen and in the Dynamic Island, including the run timer while paused.
