@@ -1,9 +1,10 @@
 import { router } from 'expo-router';
 import { StyleSheet, View } from 'react-native';
 
-import { formatClock, formatDistance } from '@/core';
+import { formatDistance, formatFinish } from '@/core';
+import { facts, sampleTag } from '@/features/runs/facts';
 import { useRoutes } from '@/state/data-store';
-import { Button, EmptyState, ListRow, ListSection, Screen, space } from '@/ui';
+import { Button, EmptyState, GhostMark, ListRow, ListSection, Screen, space } from '@/ui';
 import { formatRelativeDay } from '@/ui/dates';
 
 export default function RoutesScreen() {
@@ -12,8 +13,9 @@ export default function RoutesScreen() {
     return (
       <Screen>
         <EmptyState
+          icon={<GhostMark size={64} />}
           title="No Routes Yet"
-          message="Record a route on your first run. Each route keeps its own reference, ghost target and history."
+          message="Record a route on your first run. Each route keeps its own ghost and history."
           action={<Button size="large" title="Record a Route" icon="record.circle" onPress={() => router.navigate('/')} />}
         />
       </Screen>
@@ -26,15 +28,13 @@ export default function RoutesScreen() {
           <ListRow
             key={r.id}
             title={r.name}
-            subtitle={[
+            subtitle={facts(
               formatDistance(r.length),
               r.elevationGain !== null ? `↑ ${Math.round(r.elevationGain)} m` : null,
               r.lastRunAt ? formatRelativeDay(r.lastRunAt) : null,
-              r.isSample ? 'Sample' : null,
-            ]
-              .filter(Boolean)
-              .join(' · ')}
-            value={r.bestSec !== null ? formatClock(r.bestSec) : undefined}
+              sampleTag(r),
+            )}
+            value={r.bestSec !== null ? formatFinish(r.bestSec) : undefined}
             numericValue
             onPress={() => router.push(`/routes/${r.id}`)}
           />

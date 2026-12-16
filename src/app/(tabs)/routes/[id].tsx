@@ -1,7 +1,7 @@
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { Alert, Platform, Share, StyleSheet, View } from 'react-native';
 
-import { formatClock, formatDistance, resolveTargetFinish } from '@/core';
+import { formatDistance, formatFinish, resolveTargetFinish } from '@/core';
 import { deleteRoute, duplicateRoute, renameRoute } from '@/data';
 import { ElevationProfile, RouteShape } from '@/features/charts/Charts';
 import { shareRouteGpx } from '@/services/export';
@@ -85,28 +85,28 @@ export default function RouteDetail() {
         {route.elevationGain !== null ? <ListRow title="Elevation Gain" value={`${Math.round(route.elevationGain)} m`} numericValue /> : null}
         {route.climbs.length > 0 ? <ListRow title="Climbs" value={String(route.climbs.length)} numericValue /> : null}
         <ListRow title="Loop" value={route.geometry.isLoop ? 'Yes' : 'No'} />
-        <ListRow title="Best Time" value={best !== null ? formatClock(best) : '—'} numericValue />
+        <ListRow title="Best Time" value={best !== null ? formatFinish(best) : '—'} numericValue />
       </ListSection>
 
       <ListSection header="Pacing" footer="Change the reference from a run's page. The original baseline only changes if you replace it there.">
         <ListRow
           title="Reference"
           subtitle={reference ? formatDayTime(reference.startedAt) : undefined}
-          value={refFinish !== null ? formatClock(refFinish) : '—'}
+          value={refFinish !== null ? formatFinish(refFinish) : '—'}
           numericValue
           onPress={reference ? () => router.push(`/run/${reference.id}`) : undefined}
         />
         <ListRow
           title="Original Baseline"
           subtitle={baseline ? formatDayTime(baseline.startedAt) : undefined}
-          value={baseline?.finishSec != null ? formatClock(baseline.finishSec) : '—'}
+          value={baseline?.finishSec != null ? formatFinish(baseline.finishSec) : '—'}
           numericValue
           onPress={baseline ? () => router.push(`/run/${baseline.id}`) : undefined}
         />
         <ListRow
           title="Ghost Target"
           subtitle={target !== null && route.target?.negativeSplitPercent ? `${route.target.negativeSplitPercent}% negative split` : undefined}
-          value={target !== null ? formatClock(target) : 'None'}
+          value={target !== null ? formatFinish(target) : 'None'}
           numericValue
           onPress={() => router.push({ pathname: '/target', params: { routeId: route.id } })}
         />
@@ -120,7 +120,7 @@ export default function RouteDetail() {
             subtitle={[r.id === route.referenceRunId ? 'Reference' : null, r.id === route.baselineRunId ? 'Baseline' : null, r.source === 'simulated' ? 'Simulated' : null]
               .filter(Boolean)
               .join(' · ') || undefined}
-            value={r.finishSec !== null ? formatClock(r.finishSec) : 'DNF'}
+            value={r.finishSec !== null ? formatFinish(r.finishSec) : 'DNF'}
             numericValue
             onPress={() => router.push(`/run/${r.id}`)}
           />

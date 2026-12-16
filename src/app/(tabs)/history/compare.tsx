@@ -2,10 +2,16 @@ import { Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { buildCheckpoints, checkpointInterval, compareProfiles, formatClock, formatDelta, formatDistance } from '@/core';
+import { buildCheckpoints, checkpointInterval, compareProfiles, formatClock, formatDelta, formatDistance, formatFinish } from '@/core';
 import { useRoute, useRuns } from '@/state/data-store';
 import { Icon, ListRow, ListSection, Screen, Text, space, useTheme } from '@/ui';
 import { formatDay } from '@/ui/dates';
+
+/** Ahead, behind, or neither when it shows as 00:00. `diff` is B's time less A's (whole s). */
+const diffColor = (diff: number) => (diff === 0 ? 'secondaryLabel' : diff < 0 ? 'aheadText' : 'behindText');
+
+/** The table's text: four columns have to fit, so it grows less than other text and shrinks rather than wrap. */
+const CELL = { variant: 'subheadline', numeric: true, numberOfLines: 1, adjustsFontSizeToFit: true, maxFontSizeMultiplier: 1.35 } as const;
 
 /** Two completed runs side by side at each checkpoint of the route. */
 export default function CompareRuns() {
@@ -37,7 +43,8 @@ export default function CompareRuns() {
             a.summary.route.profile,
             checkpointInterval(route.geometry.length),
           ).map((c) => c.d),
-        )
+          // the difference between the times as shown, so each row adds up
+        ).map((r) => ({ ...r, diff: Math.floor(r.b) - Math.floor(r.a) }))
       : [];
 
   return (
@@ -49,18 +56,21 @@ export default function CompareRuns() {
             key={r.id}
             title={formatDay(r.startedAt)}
             subtitle={r.id === route.baselineRunId ? 'Baseline' : r.id === route.referenceRunId ? 'Reference' : undefined}
-            value={r.finishSec !== null ? formatClock(r.finishSec) : undefined}
+            value={r.finishSec !== null ? formatFinish(r.finishSec) : undefined}
             numericValue
             chevron={false}
             onPress={() => toggle(r.id)}
+            accessoryLabel={!sel.includes(r.id) ? 'Not selected' : sel[0] === r.id ? 'Run A' : 'Run B'}
             accessory={
-              sel.includes(r.id) ? (
-                <Text variant="footnote" weight="700" color="accent">
-                  {sel[0] === r.id ? 'A' : 'B'}
-                </Text>
-              ) : (
-                <Icon name="circle" size={16} color={colors.tertiaryLabel} fallback="○" />
-              )
+              <View style={styles.pick}>
+                {sel.includes(r.id) ? (
+                  <Text variant="subheadline" weight="700" color="accent" maxFontSizeMultiplier={1.35}>
+                    {sel[0] === r.id ? 'A' : 'B'}
+                  </Text>
+                ) : (
+                  <Icon name="circle" size={18} color={colors.tertiaryLabel} fallback="○" />
+                )}
+              </View>
             }
           />
         ))}
@@ -73,7 +83,7 @@ export default function CompareRuns() {
         >
           <View style={styles.row}>
             {['', 'A', 'B', 'B vs A'].map((h, i) => (
-              <Text key={h || i} variant="caption2" weight="600" color="secondaryLabel" style={i ? styles.col : styles.first}>
+              <Text key={h || i} variant="caption2" weight="600" maxFontSizeMultiplier={1.35} color="secondaryLabel" style={i === 0 ? styles.first : i === 3 ? styles.diff : styles.col}>
                 {h}
               </Text>
             ))}
@@ -85,16 +95,16 @@ export default function CompareRuns() {
               accessible
               accessibilityLabel={`${formatDistance(r.d)}: A ${formatClock(r.a)}, B ${formatClock(r.b)}, B ${formatDelta(-r.diff)}`}
             >
-              <Text variant="subheadline" numeric style={styles.first}>
+              <Text {...CELL} style={styles.first}>
                 {formatDistance(r.d)}
               </Text>
-              <Text variant="subheadline" numeric style={styles.col}>
+              <Text {...CELL} style={styles.col}>
                 {formatClock(r.a)}
               </Text>
-              <Text variant="subheadline" numeric style={styles.col}>
+              <Text {...CELL} style={styles.col}>
                 {formatClock(r.b)}
               </Text>
-              <Text variant="subheadline" numeric weight="600" style={[styles.col, { color: r.diff <= 0 ? colors.ahead : colors.behind }]}>
+              <Text {...CELL} weight="600" color={diffColor(r.diff)} style={styles.diff}>
                 {formatDelta(-r.diff)}
               </Text>
             </View>
@@ -110,8 +120,11 @@ export default function CompareRuns() {
 }
 
 const styles = StyleSheet.create({
-  row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.l, paddingVertical: space.s + 1 },
-  first: { flex: 1.2 },
-  col: { flex: 1, textAlign: 'right' },
+  // one width for the letters and the empty circles, so the times line up
+  pick: { width: 20, alignItems: 'center' },
+  row: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: space.l, paddingVertical: space.s + 1, gap: space.s },
+  first: { flex: 1.25 },
+  col: { flex: 0.95, textAlign: 'right' },
+  diff: { flex: 1.2, textAlign: 'right' },
   hint: { marginHorizontal: space.xxxl },
 });
