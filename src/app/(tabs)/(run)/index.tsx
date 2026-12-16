@@ -2,37 +2,29 @@ import { router } from 'expo-router';
 import { useEffect, useEffectEvent, useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
 
-import { formatClock, formatDelta, formatDistance, resolveTargetFinish, type ComparisonMode } from '@/core';
+import { formatClock, formatFinish, resolveTargetFinish, type ComparisonMode, type GpsQuality } from '@/core';
 import { sampleRouteShape, startSimulatedRun } from '@/dev/sample-data';
 import { setTarget } from '@/data';
+import { RaceCard, RecordCard, ghostFooter } from '@/features/run/RaceCard';
 import { ensureRunPermissions } from '@/features/run/permissions';
 import { useWarmup } from '@/features/run/use-warmup';
 import { runController } from '@/state/controller-instance';
 import { useMutation, useRoute, useRoutes, useRunRecord, useRuns, useSettings } from '@/state/data-store';
-import { OPPONENT_LABEL, opponentRunId, type Opponent } from '@/state/opponent';
+import { opponentRunId, type Opponent } from '@/state/opponent';
 import { setPendingStart } from '@/state/pending-start';
 import type { StartRunOptions } from '@/state/run-controller';
 import { resolveStartRequest, takeStartRequest, useStartRequest, type StartRequest } from '@/state/start-link';
 import { selectRoute, useSelectedRouteId } from '@/state/selection';
 import { useRun } from '@/state/use-run';
-import { Button, ListRow, ListSection, Screen, SegmentedControl, Text, space } from '@/ui';
-import { formatDay } from '@/ui/dates';
+import { Button, Icon, ListRow, ListSection, Screen, SectionHeader, SegmentedControl, Text, space, useTheme } from '@/ui';
 
 type Mode = 'route' | 'record';
 
-const GPS_TEXT = { good: 'Ready', fair: 'Fair', poor: 'Weak', none: 'Searching…' } as const;
-
-/** "The ghost runs your reference 30 s faster, …" in words for the Ghost section footer. */
-function ghostFooter(fasterSec: number, negativeSplitPercent: number, opponent: Opponent): string {
-  const by = formatDelta(Math.abs(fasterSec)).replace('+', '');
-  const pacing = negativeSplitPercent > 0 ? `, starting slower and finishing faster (${negativeSplitPercent}% negative split)` : '';
-  const whose = OPPONENT_LABEL[opponent].toLowerCase();
-  return `The ghost runs your ${whose} ${by} ${fasterSec >= 0 ? 'faster' : 'slower'}${pacing}, keeping its pacing on the hills.`;
-}
+const GPS_TEXT: Record<GpsQuality, string> = { good: 'GPS ready', fair: 'GPS fair', poor: 'GPS weak', none: 'Searching for GPS…' };
 
 export default function RunSetup() {
   const run = useRun();
-  const { data: routes } = useRoutes();
+  const { data: routes, error: routesError } = useRoutes();
   const selectedId = useSelectedRouteId();
   const [mode, setMode] = useState<Mode>('route');
   const [starting, setStarting] = useState(false);
@@ -48,19 +40,28 @@ export default function RunSetup() {
   }, [routes, selectedId]);
 
   const hasRoutes = (routes?.length ?? 0) > 0;
-  const effectiveMode: Mode = hasRoutes ? mode : 'record';
+  // while the list loads there may be routes, so nothing is called the first one; if it can't be read, you can still record
+  const loadingRoutes = !routes && !routesError;
+  const effectiveMode: Mode = hasRoutes || loadingRoutes ? mode : 'record';
   const { data: route } = useRoute(effectiveMode === 'route' ? (selectedId ?? undefined) : undefined);
   const { data: routeRuns } = useRuns(route?.id);
   // the run to race: the reference, the best or the latest run (this run only; the saved reference stays)
   const finishedRuns = (routeRuns ?? []).filter((r) => r.routeId === route?.id && r.summary?.route?.completed).length;
   const racing: Opponent = finishedRuns >= 2 ? opponent : 'reference';
   const opponentId = route ? opponentRunId(route, routeRuns ?? [], racing) : undefined;
-  const { data: reference } = useRunRecord(opponentId);
+  const { data: loaded } = useRunRecord(opponentId);
+  // usually among the route's runs already, so the ghost's time doesn't blank out when you switch
+  const reference = routeRuns?.find((r) => r.id === opponentId) ?? loaded;
   const warmup = useWarmup(run.status === 'idle');
+  const needsLocation = warmup.permission === 'denied' || warmup.permission === 'undetermined';
 
   const refFinish = reference?.finishSec ?? null;
   const targetSec = route?.target && refFinish !== null ? resolveTargetFinish(refFinish, route.target) : null;
   const compare: ComparisonMode = targetSec === null ? 'baseline' : (route?.comparisonMode ?? 'both');
+  // Start comes with the card that says what it starts
+  const ready = effectiveMode === 'record' || !!route;
+  // as in the controller: comparing with the reference alone leaves the target out
+  const raceTarget = targetSec !== null && compare !== 'baseline';
 
   /** Starts a run as set up on screen, or `link`'s run (from a Shortcuts / Action button link). */
   async function start(simulated: boolean, link?: { opts: Omit<StartRunOptions, 'source'>; title: string }) {
@@ -157,136 +158,136 @@ export default function RunSetup() {
 
       {effectiveMode === 'route' && route ? (
         <>
-          <ListSection header="Route">
-            <ListRow
-              title={route.name}
-              subtitle={`${formatDistance(route.geometry.length)}${route.elevationGain !== null ? ` · ↑ ${Math.round(route.elevationGain)} m` : ''}`}
-              onPress={() => router.push('/select-route')}
-              accessibilityHint="Choose another route"
-            />
-            <ListRow
-              title={racing === 'reference' ? 'Reference' : OPPONENT_LABEL[racing]}
-              value={reference && refFinish !== null ? `${formatClock(refFinish)} · ${formatDay(reference.startedAt)}` : '—'}
-              numericValue
-              onPress={() => (opponentId ? router.push(`/run/${opponentId}`) : router.push(`/routes/${route.id}`))}
-              accessibilityHint="Shows the run you’ll race"
-            />
-          </ListSection>
+          <RaceCard
+            route={route}
+            ghostSec={raceTarget ? targetSec : refFinish}
+            hasTarget={raceTarget}
+            opponent={racing}
+            raced={reference ?? null}
+            runs={routeRuns?.filter((r) => r.routeId === route.id)}
+            onRoute={() => router.push('/select-route')}
+            onRaced={() => (opponentId ? router.push(`/run/${opponentId}`) : router.push(`/routes/${route.id}`))}
+          />
           {finishedRuns >= 2 ? (
-            <ListSection
+            <Choice<Opponent>
               header="Race Against"
-              footer={racing === 'reference' ? 'Your route’s reference run.' : `For this run only. The route’s reference stays as it is.`}
-            >
-              <View style={styles.segmentInset}>
-                <SegmentedControl<Opponent>
-                  accessibilityLabel="Race against"
-                  value={racing}
-                  onChange={setOpponent}
-                  options={[
-                    { value: 'reference', label: 'Reference' },
-                    { value: 'best', label: 'Best Run' },
-                    { value: 'latest', label: 'Last Run' },
-                  ]}
-                />
-              </View>
-            </ListSection>
+              footer={racing === 'reference' ? undefined : 'For this run only. The route’s reference stays as it is.'}
+              value={racing}
+              onChange={setOpponent}
+              options={[
+                { value: 'reference', label: 'Reference' },
+                { value: 'best', label: 'Best Run' },
+                { value: 'latest', label: 'Last Run' },
+              ]}
+            />
           ) : null}
           <ListSection
-            header="Ghost"
+            style={styles.section}
             footer={
-              targetSec !== null && refFinish !== null
-                ? ghostFooter(refFinish - targetSec, route.target?.negativeSplitPercent ?? 0, racing)
-                : 'Set a target finish time to race a ghost of your reference run.'
+              refFinish !== null
+                ? ghostFooter({ refSec: refFinish, targetSec, negativeSplitPercent: route.target?.negativeSplitPercent ?? 0, opponent: racing, raceTarget })
+                : undefined
             }
           >
             <ListRow
-              title="Target"
-              value={targetSec !== null ? formatClock(targetSec) : 'None'}
+              title="Ghost Target"
+              value={targetSec !== null ? formatFinish(targetSec) : 'None'}
               numericValue
               onPress={() => router.push({ pathname: '/target', params: { routeId: route.id } })}
             />
           </ListSection>
           {targetSec !== null ? (
-            <ListSection header="Compare Against">
-              <View style={styles.segmentInset}>
-                <SegmentedControl<ComparisonMode>
-                  accessibilityLabel="Compare against"
-                  value={compare}
-                  onChange={setCompare}
-                  options={[
-                    { value: 'ghost', label: 'Ghost' },
-                    { value: 'baseline', label: 'Reference' },
-                    { value: 'both', label: 'Both' },
-                  ]}
-                />
-              </View>
-            </ListSection>
+            <Choice<ComparisonMode>
+              header="Compare Against"
+              value={compare}
+              onChange={setCompare}
+              options={[
+                { value: 'ghost', label: 'Ghost' },
+                { value: 'baseline', label: 'Reference' },
+                { value: 'both', label: 'Both' },
+              ]}
+            />
           ) : null}
         </>
       ) : null}
 
-      {effectiveMode === 'record' ? (
-        <ListSection
-          header="New Route"
-          footer="Run the route once. Ghost Pace records the path, the hills and your timing, so every later run is compared position by position."
-        >
-          <ListRow icon="point.topleft.down.to.point.bottomright.curvepath" title="Record as you run" subtitle="You'll name it when you finish" />
+      {effectiveMode === 'record' ? <RecordCard first={routes?.length === 0} /> : null}
+
+      {run.status === 'idle' && needsLocation ? (
+        <ListSection header="GPS" style={styles.section}>
+          <ListRow
+            icon="location.slash"
+            title="Location Access"
+            subtitle="Needed to record runs"
+            value={warmup.permission === 'denied' ? 'Off' : 'Not Set'}
+            onPress={() => void ensureRunPermissions()}
+          />
         </ListSection>
       ) : null}
 
-      {run.status === 'idle' ? (
-        <ListSection header="GPS">
-          {warmup.permission === 'granted' ? (
-            <ListRow
-              icon="location.fill"
-              title={GPS_TEXT[warmup.quality]}
-              value={warmup.accuracy !== null ? `±${Math.round(warmup.accuracy)} m` : undefined}
-              numericValue
-            />
-          ) : (
-            <ListRow
-              icon="location.slash"
-              title="Location Access"
-              subtitle="Needed to record runs"
-              value={warmup.permission === 'denied' ? 'Off' : 'Not Set'}
-              onPress={() => void ensureRunPermissions()}
-            />
-          )}
-        </ListSection>
+      {run.status === 'idle' && ready ? (
+        <View style={styles.footer}>
+          {needsLocation ? null : <GpsStatus quality={warmup.quality} accuracy={warmup.accuracy} />}
+          <Button
+            size="large"
+            title={effectiveMode === 'record' ? 'Start Recording' : 'Start Run'}
+            icon={effectiveMode === 'record' ? 'record.circle' : 'play.fill'}
+            onPress={() => start(false)}
+            loading={starting}
+          />
+          <Button
+            variant="plain"
+            title="Try a Simulated Run"
+            onPress={() => start(true)}
+            disabled={starting}
+            accessibilityHint="Runs with simulated GPS so you can preview the run screen"
+          />
+        </View>
       ) : null}
 
-      {run.status === 'idle' ? (
-      <View style={styles.footer}>
-        <Button
-          size="large"
-          title={effectiveMode === 'record' ? 'Start Recording' : 'Start Run'}
-          icon={effectiveMode === 'record' ? 'record.circle' : 'play.fill'}
-          onPress={() => start(false)}
-          loading={starting}
-          disabled={effectiveMode === 'route' && !route}
-        />
-        <Button
-          variant="plain"
-          title="Try a Simulated Run"
-          onPress={() => start(true)}
-          disabled={starting || (effectiveMode === 'route' && !route)}
-          accessibilityHint="Runs with simulated GPS so you can preview the run screen"
-        />
-      </View>
-      ) : null}
-
-      {!hasRoutes && run.status === 'idle' ? (
+      {routes?.length === 0 && run.status === 'idle' ? (
         <Text variant="footnote" color="secondaryLabel" align="center" style={styles.hint}>
-          Want to look around first? Load sample data in Settings.
+          {'Want to look around first?\nLoad sample data in Settings.'}
         </Text>
       ) : null}
     </Screen>
   );
 }
 
+/** A titled segmented control, lined up with the grouped lists. */
+function Choice<T extends string>({ header, footer, ...control }: { header: string; footer?: string; value: T; onChange: (v: T) => void; options: { value: T; label: string }[] }) {
+  return (
+    <View style={styles.choice}>
+      <SectionHeader title={header} inset={false} />
+      <SegmentedControl<T> accessibilityLabel={header} {...control} />
+      {footer ? (
+        <Text variant="footnote" color="secondaryLabel" style={styles.choiceFooter}>
+          {footer}
+        </Text>
+      ) : null}
+    </View>
+  );
+}
+
+/** "GPS ready · ±4 m", above the Start button. */
+function GpsStatus({ quality, accuracy }: { quality: GpsQuality; accuracy: number | null }) {
+  const { colors } = useTheme();
+  return (
+    <View style={styles.gps} accessible>
+      <Icon name="location.fill" size={12} color={quality === 'good' ? colors.accent : colors.secondaryLabel} />
+      <Text variant="footnote" color="secondaryLabel" numeric>
+        {`${GPS_TEXT[quality]}${accuracy === null ? '' : ` · ±${Math.round(accuracy)} m`}`}
+      </Text>
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  segment: { marginHorizontal: space.l, marginBottom: space.xxl },
-  segmentInset: { padding: space.s },
-  footer: { paddingHorizontal: space.l, paddingTop: space.s, paddingBottom: space.s, gap: space.xs },
+  segment: { marginHorizontal: space.l, marginBottom: space.xl },
+  section: { marginBottom: space.xl },
+  choice: { marginHorizontal: space.l, marginBottom: space.xl },
+  choiceFooter: { marginHorizontal: space.l, marginTop: space.xs + 2 },
+  gps: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.xs + 2, marginBottom: space.s },
+  footer: { paddingHorizontal: space.l, paddingBottom: space.s, gap: space.xs },
   hint: { marginHorizontal: space.xxxl },
 });

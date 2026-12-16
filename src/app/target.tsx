@@ -2,7 +2,7 @@ import { router, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, StyleSheet, View } from 'react-native';
 
-import { finishTime, formatClock, formatDistance, formatPace, ghostProfile, resolveTargetFinish, timeAt, type TargetSpec } from '@/core';
+import { finishTime, formatClock, formatDistance, formatFinish, formatPace, ghostProfile, resolveTargetFinish, timeAt, type TargetSpec } from '@/core';
 import { setTarget } from '@/data';
 import { racePlan } from '@/features/run/race-plan';
 import { useMutation, useRoute, useRunRecord } from '@/state/data-store';
@@ -82,7 +82,7 @@ export default function TargetSheet() {
   return (
     <Screen>
       <ListSection>
-        <ListRow title="Reference Finish" value={formatClock(refFinish)} numericValue />
+        <ListRow title="Reference Finish" value={formatFinish(refFinish)} numericValue />
       </ListSection>
       <View style={styles.segment}>
         <SegmentedControl<Kind>
@@ -98,7 +98,7 @@ export default function TargetSheet() {
         />
       </View>
       {k === 'finishTime' ? (
-        <Stepper label="Target finish time" value={formatClock(fin)} onMinus={() => setFinish(Math.max(60, fin - 5))} onPlus={() => setFinish(fin + 5)} />
+        <Stepper label="Target finish time" value={formatFinish(fin)} onMinus={() => setFinish(Math.max(60, fin - 5))} onPlus={() => setFinish(fin + 5)} />
       ) : k === 'improvementSeconds' ? (
         <Stepper label="Seconds faster" value={`−${sec} s`} onMinus={() => setSeconds(Math.max(5, sec - 5))} onPlus={() => setSeconds(Math.min(Math.floor(refFinish / 2), sec + 5))} />
       ) : k === 'improvementPercent' ? (
@@ -130,15 +130,13 @@ export default function TargetSheet() {
             </View>
           </ListSection>
           <ListSection header="Ghost">
-            <ListRow title="Target Finish" value={formatClock(target)} numericValue />
+            <ListRow title="Target Finish" value={formatFinish(target)} numericValue />
             <ListRow title={diff >= 0 ? 'Faster Than Reference' : 'Slower Than Reference'} value={`${Math.round(Math.abs(diff))} s`} numericValue />
             <ListRow title="Average Pace" value={`${formatPace((target / route.geometry.length) * 1000)} /km`} numericValue />
-            {firstHalf !== null ? (
-              <>
-                <ListRow title="First Half" value={formatClock(firstHalf)} numericValue />
-                <ListRow title="Second Half" value={formatClock(target - firstHalf)} numericValue />
-              </>
-            ) : null}
+            {/* two rows, not one fragment: the section draws its lines between its own children */}
+            {firstHalf !== null ? <ListRow title="First Half" value={formatClock(firstHalf)} numericValue /> : null}
+            {/* from the seconds shown, so the halves add up to the target */}
+            {firstHalf !== null ? <ListRow title="Second Half" value={formatClock(Math.floor(target) - Math.floor(firstHalf))} numericValue /> : null}
           </ListSection>
           {plan.length > 1 ? (
             <ListSection header="Race Plan" footer="Where the ghost will be along the route, and its pace for each stretch. Climbs are marked.">

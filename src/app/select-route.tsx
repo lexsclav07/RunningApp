@@ -1,6 +1,6 @@
 import { router } from 'expo-router';
 
-import { formatClock, formatDistance } from '@/core';
+import { formatDistance, formatFinish } from '@/core';
 import { useRoutes } from '@/state/data-store';
 import { selectRoute, useSelectedRouteId } from '@/state/selection';
 import { EmptyState, Icon, ListRow, ListSection, Screen, useTheme } from '@/ui';
@@ -17,7 +17,7 @@ export default function SelectRoute() {
           <ListRow
             key={r.id}
             title={r.name}
-            subtitle={[formatDistance(r.length), r.bestSec !== null ? `best ${formatClock(r.bestSec)}` : null, r.isSample ? 'sample' : null]
+            subtitle={[formatDistance(r.length), r.bestSec !== null ? `best ${formatFinish(r.bestSec)}` : null, r.isSample ? 'sample' : null]
               .filter(Boolean)
               .join(' · ')}
             chevron={false}
