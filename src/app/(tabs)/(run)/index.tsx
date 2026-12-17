@@ -157,17 +157,54 @@ export default function RunSetup() {
       ) : null}
 
       {effectiveMode === 'route' && route ? (
-        <>
-          <RaceCard
-            route={route}
-            ghostSec={raceTarget ? targetSec : refFinish}
-            hasTarget={raceTarget}
-            opponent={racing}
-            raced={reference ?? null}
-            runs={routeRuns?.filter((r) => r.routeId === route.id)}
-            onRoute={() => router.push('/select-route')}
-            onRaced={() => (opponentId ? router.push(`/run/${opponentId}`) : router.push(`/routes/${route.id}`))}
+        <RaceCard
+          route={route}
+          ghostSec={raceTarget ? targetSec : refFinish}
+          hasTarget={raceTarget}
+          opponent={racing}
+          raced={reference ?? null}
+          runs={routeRuns?.filter((r) => r.routeId === route.id)}
+          onRoute={() => router.push('/select-route')}
+          onRaced={() => (opponentId ? router.push(`/run/${opponentId}`) : router.push(`/routes/${route.id}`))}
+        />
+      ) : null}
+
+      {effectiveMode === 'record' ? <RecordCard first={routes?.length === 0} /> : null}
+
+      {run.status === 'idle' && needsLocation ? (
+        <ListSection header="GPS" style={styles.section}>
+          <ListRow
+            icon="location.slash"
+            title="Location Access"
+            subtitle="Needed to record runs"
+            value={warmup.permission === 'denied' ? 'Off' : 'Not Set'}
+            onPress={() => void ensureRunPermissions()}
           />
+        </ListSection>
+      ) : null}
+
+      {run.status === 'idle' && ready ? (
+        <View style={styles.footer}>
+          {needsLocation ? null : <GpsStatus quality={warmup.quality} accuracy={warmup.accuracy} />}
+          <Button
+            size="large"
+            title={effectiveMode === 'record' ? 'Start Recording' : 'Start Run'}
+            icon={effectiveMode === 'record' ? 'record.circle' : 'play.fill'}
+            onPress={() => start(false)}
+            loading={starting}
+          />
+          <Button
+            variant="plain"
+            title="Try a Simulated Run"
+            onPress={() => start(true)}
+            disabled={starting}
+            accessibilityHint="Runs with simulated GPS so you can preview the run screen"
+          />
+        </View>
+      ) : null}
+
+      {effectiveMode === 'route' && route ? (
+        <>
           {finishedRuns >= 2 ? (
             <Choice<Opponent>
               header="Race Against"
@@ -209,40 +246,6 @@ export default function RunSetup() {
             />
           ) : null}
         </>
-      ) : null}
-
-      {effectiveMode === 'record' ? <RecordCard first={routes?.length === 0} /> : null}
-
-      {run.status === 'idle' && needsLocation ? (
-        <ListSection header="GPS" style={styles.section}>
-          <ListRow
-            icon="location.slash"
-            title="Location Access"
-            subtitle="Needed to record runs"
-            value={warmup.permission === 'denied' ? 'Off' : 'Not Set'}
-            onPress={() => void ensureRunPermissions()}
-          />
-        </ListSection>
-      ) : null}
-
-      {run.status === 'idle' && ready ? (
-        <View style={styles.footer}>
-          {needsLocation ? null : <GpsStatus quality={warmup.quality} accuracy={warmup.accuracy} />}
-          <Button
-            size="large"
-            title={effectiveMode === 'record' ? 'Start Recording' : 'Start Run'}
-            icon={effectiveMode === 'record' ? 'record.circle' : 'play.fill'}
-            onPress={() => start(false)}
-            loading={starting}
-          />
-          <Button
-            variant="plain"
-            title="Try a Simulated Run"
-            onPress={() => start(true)}
-            disabled={starting}
-            accessibilityHint="Runs with simulated GPS so you can preview the run screen"
-          />
-        </View>
       ) : null}
 
       {routes?.length === 0 && run.status === 'idle' ? (
@@ -288,6 +291,6 @@ const styles = StyleSheet.create({
   choice: { marginHorizontal: space.l, marginBottom: space.xl },
   choiceFooter: { marginHorizontal: space.l, marginTop: space.xs + 2 },
   gps: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.xs + 2, marginBottom: space.s },
-  footer: { paddingHorizontal: space.l, paddingBottom: space.s, gap: space.xs },
+  footer: { paddingHorizontal: space.l, marginBottom: space.xl, gap: space.xs },
   hint: { marginHorizontal: space.xxxl },
 });
