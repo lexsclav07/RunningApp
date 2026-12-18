@@ -34,7 +34,7 @@ Everything works offline and stays on the phone. There is no account, server or 
 | GPX and JSON backup export, restore from a backup file | Implemented; restore tested in the data layer, **file picker needs a device** |
 | Apple Watch, Android | Out of scope for v1 (the engine has no UI dependencies, so they can be added later) |
 
-Automated checks: `npm test` (397 tests, including the brief's acceptance criteria 1–16), `npm run typecheck`, `npm run lint`, and `npx expo export --platform ios`, which compiles the iOS bundle.
+Automated checks: `npm test` (814 tests, including the brief's acceptance criteria 1–16), `npm run typecheck`, `npm run lint`, and `npx expo export --platform ios`, which compiles the iOS bundle.
 
 ## See it in your browser (no Mac or iPhone needed)
 
@@ -84,7 +84,7 @@ The free EAS plan allows 15 iOS builds a month, at low priority.
 
 ## Try it without running
 
-**Settings › Load Sample Data** adds a simulated 2.4 km hill loop with five simulated runs, all marked *Sample*. On the Run tab, **Try a Simulated Run** plays a live run with simulated GPS at real speed, marked *SIMULATED*. Neither ever mixes with your real runs.
+**Settings › Load Sample Data** adds a simulated 2.4 km hill loop with five simulated runs, all marked *Sample*. On the Run tab, **Try a Simulated Run** plays a live run with simulated GPS at real speed, marked *SIMULATED*. Sample runs stay on the sample route. A simulated run on one of your routes shows in its history, marked *Simulated*, with a race result, but never counts towards your best time, hill bests or record against your ghost.
 
 ## What to test on a real iPhone
 
@@ -101,12 +101,16 @@ Things that can't be verified without the device:
 9. The countdown: you should hear "3, 2, 1, Go" and feel a tap on each count, and the run should start at Go.
 10. Backups: Export Backup, save the file to Files, then Restore from Backup… and pick it. It should report "Nothing new to add".
 11. A Shortcuts link (below): run it with the app closed and with it open; the countdown should start on the right route.
+12. Spoken cues with the phone locked **and** the Silent switch on: you should still hear them.
+13. The Live Activity with the iPhone in Light Mode: the text should be readable.
+14. VoiceOver in Settings: every switch should be read out and changeable.
+15. Restore a large backup (hundreds of runs): it should finish and report what it added.
 
 ## Start a run from Shortcuts or the Action button
 
 Each route's page has **Add to Shortcuts…**, which gives you a link like `ghostpace://start?route=Riverside%20Loop`. In the Shortcuts app, create a shortcut with the **Open URLs** action and that link. Then run it from the Action button (Settings › Action Button › Shortcut), a Home Screen icon or Siri. The run starts with your countdown.
 
-- `ghostpace://start`: your most recently used route, or a new recording if you have none
+- `ghostpace://start`: the route selected on the Run tab (by default the one you ran last), or a new recording if you have none
 - `ghostpace://start?route=<name>`: that route (by name, ignoring case)
 - `ghostpace://start?mode=record`: record a new route
 
