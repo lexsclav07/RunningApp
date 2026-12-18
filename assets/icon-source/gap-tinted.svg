@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024"><defs>
+<linearGradient id="bg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#000000"/><stop offset="1" stop-color="#000000"/></linearGradient>
+<clipPath id="up"><rect width="1024" height="600"/></clipPath><clipPath id="down"><rect y="600" width="1024" height="424"/></clipPath>
+<linearGradient id="fu" x1="0" y1="300" x2="0" y2="600" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.8"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0.15"/></linearGradient>
+<linearGradient id="fd" x1="0" y1="600" x2="0" y2="750" gradientUnits="userSpaceOnUse"><stop offset="0" stop-color="#8A8A8A" stop-opacity="0.15"/><stop offset="1" stop-color="#8A8A8A" stop-opacity="0.8"/></linearGradient>
+<radialGradient id="glow"><stop offset="0" stop-color="#FFFFFF" stop-opacity="0.4"/><stop offset="1" stop-color="#FFFFFF" stop-opacity="0"/></radialGradient>
+</defs>
+<rect width="1024" height="1024" fill="url(#bg)"/>
+<line x1="110" y1="600" x2="914" y2="600" stroke="#FFFFFF" stroke-opacity="0.4" stroke-width="8" stroke-linecap="round"/>
+<path d="M140.0 600 C156.8 580.0 205.5 480.0 240.8 480 C276.2 480.0 316.0 555.8 352.3 600 C388.6 644.2 423.1 745.0 458.5 745 C493.8 745.0 525.7 654.2 564.6 600 C603.5 545.8 647.8 470.8 692.0 420 C736.2 369.2 807.0 315.8 830.0 295 L830.0 600 L140.0 600 Z" fill="url(#fu)" clip-path="url(#up)"/>
+<path d="M140.0 600 C156.8 580.0 205.5 480.0 240.8 480 C276.2 480.0 316.0 555.8 352.3 600 C388.6 644.2 423.1 745.0 458.5 745 C493.8 745.0 525.7 654.2 564.6 600 C603.5 545.8 647.8 470.8 692.0 420 C736.2 369.2 807.0 315.8 830.0 295 L830.0 600 L140.0 600 Z" fill="url(#fd)" clip-path="url(#down)"/>
+<path d="M140.0 600 C156.8 580.0 205.5 480.0 240.8 480 C276.2 480.0 316.0 555.8 352.3 600 C388.6 644.2 423.1 745.0 458.5 745 C493.8 745.0 525.7 654.2 564.6 600 C603.5 545.8 647.8 470.8 692.0 420 C736.2 369.2 807.0 315.8 830.0 295" fill="none" stroke="#FFFFFF" stroke-width="30" stroke-linecap="round" stroke-linejoin="round" clip-path="url(#up)"/>
+<path d="M140.0 600 C156.8 580.0 205.5 480.0 240.8 480 C276.2 480.0 316.0 555.8 352.3 600 C388.6 644.2 423.1 745.0 458.5 745 C493.8 745.0 525.7 654.2 564.6 600 C603.5 545.8 647.8 470.8 692.0 420 C736.2 369.2 807.0 315.8 830.0 295" fill="none" stroke="#8A8A8A" stroke-width="30" stroke-linecap="round" stroke-linejoin="round" clip-path="url(#down)"/>
+<circle cx="830.0" cy="295" r="120" fill="url(#glow)"/>
+<circle cx="830.0" cy="295" r="42" fill="#FFFFFF" stroke="#FFFFFF" stroke-width="16"/>
+</svg>
