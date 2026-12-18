@@ -1,5 +1,4 @@
 import {
-  RunSession,
   buildRouteFromRecording,
   climbBests,
   computeRunProfile,
@@ -8,20 +7,20 @@ import {
   toEvents,
   twoHills,
   type GpsFix,
+  type RunSummary,
   type SessionEvent,
   type SimRoutePoint,
 } from '@/core';
 import {
-  appendEvents,
-  completeRun,
-  createActiveRun,
-  createRouteFromRun,
   deleteRoute,
   deleteRun,
+  insertRouteRecord,
+  insertRunRecord,
   newId,
-  updateRunNotes,
+  routeGain,
   type PersistedRunConfig,
   type RouteRecord,
+  type RunRecord,
   type SqlDb,
 } from '@/data';
 import type { RunController, StartRunOptions } from '@/state/run-controller';
@@ -54,28 +53,59 @@ const SAMPLE_CONFIG: PersistedRunConfig = {
   source: 'simulated',
 };
 
-async function saveRun(db: SqlDb, id: string, events: SessionEvent[], config: PersistedRunConfig): Promise<void> {
-  const startedAt = (events[0] as { t: number }).t;
-  await createActiveRun(db, { id, startedAt, config, isSample: true });
-  await appendEvents(db, id, events);
+/** A finished sample run, as it is stored: its summary measured against the sample route. */
+function sampleRun(
+  id: string,
+  routeId: string,
+  config: PersistedRunConfig,
+  events: SessionEvent[],
+  summary: RunSummary,
+  effort: number,
+  note: string | null,
+): { run: RunRecord; events: SessionEvent[] } {
+  const run: RunRecord = {
+    id,
+    routeId,
+    mode: config.mode,
+    status: 'completed',
+    source: config.source,
+    startedAt: (events[0] as { t: number }).t,
+    endedAt: summary.endedAt,
+    config,
+    summary,
+    finishSec: summary.route?.finishSec ?? null,
+    distance: summary.distance,
+    isSample: true,
+    effort,
+    note,
+  };
+  return { run, events };
 }
 
+/**
+ * Adds the sample route and its runs. Everything is worked out first and then written in one
+ * transaction, so an app ended part-way through leaves nothing behind (never a sample run in progress).
+ */
 export async function seedSampleData(db: SqlDb, now = Date.now()): Promise<RouteRecord> {
   const shape = sampleRouteShape();
-  const first = toEvents(simulateRun(shape, { speed: hillRunner(2.85), startMs: now - 35 * DAY, seed: 101 }).fixes);
+  const routeId = newId();
   const recId = newId();
-  await saveRun(db, recId, first, SAMPLE_CONFIG);
-  await completeRun(db, recId, RunSession.replay({ mode: 'record' }, first).summary());
+  const first = toEvents(simulateRun(shape, { speed: hillRunner(2.85), startMs: now - 35 * DAY, seed: 101 }).fixes);
   const built = buildRouteFromRecording(first);
-  const route = await createRouteFromRun(db, {
+  const route: RouteRecord = {
+    id: routeId,
     name: SAMPLE_ROUTE_NAME,
-    runId: recId,
+    createdAt: now,
     geometry: built.geometry,
     climbs: built.climbs,
-    profileSummary: built.summary,
+    elevationGain: routeGain(built.geometry),
+    baselineRunId: recId,
+    referenceRunId: recId,
+    target: null,
+    comparisonMode: 'both',
     isSample: true,
-  });
-  await updateRunNotes(db, recId, { effort: 5, note: 'First time round. Took the hills steady.' });
+  };
+  const runs = [sampleRun(recId, routeId, SAMPLE_CONFIG, first, built.summary, 5, 'First time round. Took the hills steady.')];
   const later: [daysAgo: number, base: number, seed: number, effort: number, note: string | null][] = [
     [28, 2.9, 102, 6, null],
     [21, 2.97, 103, 7, 'Pushed the second hill.'],
@@ -87,18 +117,20 @@ export async function seedSampleData(db: SqlDb, now = Date.now()): Promise<Route
   const profiles = [built.profile];
   for (const [daysAgo, base, seed, effort, note] of later) {
     const events = toEvents(simulateRun(shape, { speed: hillRunner(base), startMs: now - daysAgo * DAY, seed }).fixes);
-    const id = newId();
-    await saveRun(db, id, events, { ...SAMPLE_CONFIG, mode: 'route', routeId: route.id, referenceRunId: recId });
     const summary = computeRunProfile(built.geometry, built.climbs, built.profile, events, {
       routeBestSec: bestSec,
       climbBests: climbBests(profiles, built.climbs),
     });
-    await completeRun(db, id, summary, route.id);
+    const config: PersistedRunConfig = { ...SAMPLE_CONFIG, mode: 'route', routeId, referenceRunId: recId };
+    runs.push(sampleRun(newId(), routeId, config, events, summary, effort, note));
     const finish = summary.route?.finishSec ?? null;
     if (finish !== null && (bestSec === null || finish < bestSec)) bestSec = finish;
     if (summary.route?.completed) profiles.push(summary.route.profile);
-    await updateRunNotes(db, id, { effort, note });
   }
+  await db.withTransactionAsync(async () => {
+    for (const { run, events } of runs) await insertRunRecord(db, run, events);
+    await insertRouteRecord(db, route);
+  });
   return route;
 }
 

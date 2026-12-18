@@ -62,15 +62,21 @@ function toRecord(r: RunRow): RunRecord {
   };
 }
 
+/**
+ * Saves a run that has just started. In a transaction of its own, so it waits for one that is open (a
+ * backup restoring) instead of joining it and being rolled back with it.
+ */
 export async function createActiveRun(
   db: SqlDb,
   args: { id: string; startedAt: number; config: PersistedRunConfig; isSample?: boolean },
 ): Promise<void> {
   const { id, startedAt, config } = args;
-  await db.runAsync(
-    `INSERT INTO runs (${RUN_COLUMNS}) VALUES (?, ?, ?, 'active', ?, ?, NULL, ?, NULL, NULL, NULL, ?)`,
-    [id, config.routeId, config.mode, config.source, startedAt, JSON.stringify(config), args.isSample ? 1 : 0],
-  );
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      `INSERT INTO runs (${RUN_COLUMNS}) VALUES (?, ?, ?, 'active', ?, ?, NULL, ?, NULL, NULL, NULL, ?)`,
+      [id, config.routeId, config.mode, config.source, startedAt, JSON.stringify(config), args.isSample ? 1 : 0],
+    );
+  });
 }
 
 /**
@@ -88,26 +94,42 @@ export async function appendEvents(db: SqlDb, runId: string, events: readonly Se
   });
 }
 
+/** Rows per INSERT: 500 fixes of 10 values each stay far below SQLite's 32,766 bound values. */
+const ROWS_PER_INSERT = 500;
+
+/** Inserts rows of `width` values each, many per statement (one statement per row is slow over the bridge). */
+async function insertRows(db: SqlDb, into: string, width: number, rows: readonly SqlParam[][]): Promise<void> {
+  const row = `(${Array(width).fill('?').join(', ')})`;
+  for (let i = 0; i < rows.length; i += ROWS_PER_INSERT) {
+    const part = rows.slice(i, i + ROWS_PER_INSERT);
+    await db.runAsync(`INSERT INTO ${into} VALUES ${Array(part.length).fill(row).join(', ')}`, part.flat());
+  }
+}
+
 /** Writes events from sequence number `seq` on, outside any transaction of its own. */
 async function insertEvents(db: SqlDb, runId: string, events: readonly SessionEvent[], seq: number): Promise<void> {
+  const fixes: SqlParam[][] = [];
+  const markers: SqlParam[][] = [];
   for (const e of events) {
     if (e.type === 'fix') {
       const f = e.fix;
-      await db.runAsync(
-        'INSERT INTO run_fixes (run_id, seq, t, lat, lon, h_acc, alt, v_acc, speed, course) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-        [runId, seq++, f.t, f.lat, f.lon, f.hAcc, f.alt, f.vAcc, f.speed, f.course],
-      );
+      fixes.push([runId, seq++, f.t, f.lat, f.lon, f.hAcc, f.alt, f.vAcc, f.speed, f.course]);
     } else {
-      await db.runAsync('INSERT INTO run_markers (run_id, seq, type, t) VALUES (?, ?, ?, ?)', [runId, seq++, e.type, e.t]);
+      markers.push([runId, seq++, e.type, e.t]);
     }
   }
+  await insertRows(db, 'run_fixes (run_id, seq, t, lat, lon, h_acc, alt, v_acc, speed, course)', 10, fixes);
+  await insertRows(db, 'run_markers (run_id, seq, type, t)', 4, markers);
 }
 
 /**
  * Inserts a run exactly as given (a restored backup), with its events, under the caller's transaction.
- * The caller makes sure the id is new.
+ * The caller makes sure the id is new. Fixes and markers already stored under that id belong to no run
+ * (an interrupted restore in an earlier version could leave them); they are replaced.
  */
 export async function insertRunRecord(db: SqlDb, run: RunRecord, events: readonly SessionEvent[]): Promise<void> {
+  await db.runAsync('DELETE FROM run_fixes WHERE run_id = ?', [run.id]);
+  await db.runAsync('DELETE FROM run_markers WHERE run_id = ?', [run.id]);
   await db.runAsync(`INSERT INTO runs (${RUN_SELECT}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
     run.id,
     run.routeId,
@@ -144,13 +166,22 @@ export async function getRunEvents(db: SqlDb, runId: string): Promise<SessionEve
   return out.map((x) => x.e);
 }
 
-/** The run left active by an interrupted session (crash, iOS termination), with its events. */
+/**
+ * The run left active by an interrupted session (crash, iOS termination), with its events. Sample runs
+ * are never live (a simulated live run is not sample data), so one left active by sample data loading in
+ * an earlier version is not resumed; Remove Sample Data deletes it.
+ */
 export async function getActiveRun(db: SqlDb): Promise<{ run: RunRecord; events: SessionEvent[] } | null> {
   const row = await db.getFirstAsync<RunRow>(
-    `SELECT ${RUN_SELECT} FROM runs WHERE status = 'active' ORDER BY started_at DESC LIMIT 1`,
+    `SELECT ${RUN_SELECT} FROM runs WHERE status = 'active' AND is_sample = 0 ORDER BY started_at DESC LIMIT 1`,
   );
   if (!row) return null;
   return { run: toRecord(row), events: await getRunEvents(db, row.id) };
+}
+
+/** Replaces an active run's stored config (its comparison was switched mid-run), so a recovery keeps it. */
+export async function setRunConfig(db: SqlDb, runId: string, config: PersistedRunConfig): Promise<void> {
+  await db.runAsync("UPDATE runs SET config_json = ? WHERE id = ? AND status = 'active'", [JSON.stringify(config), runId]);
 }
 
 export async function completeRun(db: SqlDb, runId: string, summary: RunSummary, routeId?: string | null): Promise<void> {
@@ -219,6 +250,18 @@ export async function listRuns(db: SqlDb, filter: { routeId?: string; status?: R
     params,
   );
   return rows.map(toRecord);
+}
+
+/**
+ * The newest finished recording that never became a route (the app was ended on "Name Your Route"), sample
+ * runs aside; null when there is none. One indexed row, so it is cheap to ask at every launch.
+ */
+export async function getUnsavedRecordingId(db: SqlDb): Promise<string | null> {
+  const row = await db.getFirstAsync<{ id: string }>(
+    `SELECT id FROM runs WHERE status = 'completed' AND mode = 'record' AND route_id IS NULL AND is_sample = 0
+      ORDER BY started_at DESC LIMIT 1`,
+  );
+  return row?.id ?? null;
 }
 
 /** Copies a run (row, fixes, markers) under a new id and route. */

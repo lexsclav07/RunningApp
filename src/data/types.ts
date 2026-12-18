@@ -29,6 +29,7 @@ export interface RouteListItem {
   name: string;
   length: number;
   elevationGain: number | null;
+  /** Fastest finish among the runs that count toward bests (see listRoutes); null = none yet. */
   bestSec: number | null;
   lastRunAt: number | null;
   runCount: number;
@@ -98,6 +99,11 @@ export interface Settings {
   autoPause: boolean;
   /** Seconds counted down before a run starts; 0 = start at once. */
   countdownSec: 0 | 3 | 5;
+  /**
+   * iOS has offered the upgrade to Always, which it does once (expo-location reports it as not yet asked
+   * after every launch). Not shown in Settings.
+   */
+  locationAlwaysAsked: boolean;
 }
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
@@ -116,6 +122,7 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   checkpointInterval: 'auto',
   autoPause: false,
   countdownSec: 3,
+  locationAlwaysAsked: false,
 });
 
 export interface BackupV1 {

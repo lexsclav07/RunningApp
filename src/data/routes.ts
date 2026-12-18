@@ -40,16 +40,12 @@ function toRecord(r: RouteRow): RouteRecord {
 }
 
 /** Elevation gain (m) of a route's smoothed profile, or null when its elevation is unreliable. */
-function routeGain(geometry: RouteGeometry): number | null {
+export function routeGain(geometry: RouteGeometry): number | null {
   if (!geometry.elevationReliable) return null;
   const ele = geometry.points.map((p) => p.ele).filter((e): e is number => e !== null);
   return ele.length === geometry.points.length ? gainLoss(ele).gain : null;
 }
 
-/**
- * Saves a recording as a new route. The recording becomes both the original baseline and the current
- * reference; its stored summary is replaced by `profileSummary` (the run measured against its own route).
- */
 /** Inserts a route exactly as given (a restored backup), under the caller's transaction. The id must be new. */
 export async function insertRouteRecord(db: SqlDb, route: RouteRecord): Promise<void> {
   await db.runAsync(`INSERT INTO routes (${ROUTE_COLUMNS}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
@@ -68,6 +64,10 @@ export async function insertRouteRecord(db: SqlDb, route: RouteRecord): Promise<
   ]);
 }
 
+/**
+ * Saves a recording as a new route. The recording becomes both the original baseline and the current
+ * reference; its stored summary is replaced by `profileSummary` (the run measured against its own route).
+ */
 export async function createRouteFromRun(
   db: SqlDb,
   args: { name: string; runId: string; geometry: RouteGeometry; climbs: Climb[]; profileSummary: RunSummary; isSample?: boolean },
@@ -94,7 +94,12 @@ export async function createRouteFromRun(
   return (await getRoute(db, id)) as RouteRecord;
 }
 
-/** Route library rows with best time, last run and count over completed runs. */
+/**
+ * Route library rows over completed runs. The last run and the count include every run. The best time
+ * counts only the runs that count toward bests, by the rule in src/state/counted-runs.ts (keep the two the
+ * same): the sample route's sample runs; on any other route real GPS runs, and simulated ones too when the
+ * route's own recording was simulated. Null when none has finished.
+ */
 export async function listRoutes(db: SqlDb): Promise<RouteListItem[]> {
   const rows = await db.getAllAsync<{
     id: string;
@@ -107,8 +112,12 @@ export async function listRoutes(db: SqlDb): Promise<RouteListItem[]> {
     runs: number;
   }>(
     `SELECT r.id, r.name, r.length_m, r.elevation_gain, r.is_sample,
-            MIN(u.finish_sec) AS best, MAX(u.started_at) AS last_run, COUNT(u.id) AS runs
-       FROM routes r LEFT JOIN runs u ON u.route_id = r.id AND u.status = 'completed'
+            MIN(CASE WHEN r.is_sample = 1 THEN CASE WHEN u.is_sample = 1 THEN u.finish_sec END
+                     WHEN u.is_sample = 0 AND (u.source = 'gps' OR b.source = 'simulated') THEN u.finish_sec END) AS best,
+            MAX(u.started_at) AS last_run, COUNT(u.id) AS runs
+       FROM routes r
+       LEFT JOIN runs b ON b.id = r.baseline_run_id
+       LEFT JOIN runs u ON u.route_id = r.id AND u.status = 'completed'
       GROUP BY r.id ORDER BY COALESCE(MAX(u.started_at), r.created_at) DESC`,
   );
   return rows.map((r) => ({
