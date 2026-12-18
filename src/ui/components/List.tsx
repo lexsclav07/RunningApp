@@ -1,5 +1,5 @@
 import { Children, Fragment, isValidElement, type ReactNode } from 'react';
-import { Pressable, StyleSheet, View, type ViewStyle } from 'react-native';
+import { Pressable, StyleSheet, Switch, View, type SwitchProps, type ViewStyle } from 'react-native';
 import type { SymbolViewProps } from 'expo-symbols';
 
 import { HIT, radius, space } from '../theme';
@@ -63,6 +63,14 @@ export interface ListRowProps {
   accessibilityHint?: string;
 }
 
+/**
+ * The props of a Switch given as a row's accessory. VoiceOver reads the row as one element and can't reach
+ * the switch inside it, so the row stands in for the switch, as a cell in Settings.app does.
+ */
+function switchOf(accessory: ReactNode): SwitchProps | null {
+  return isValidElement<SwitchProps>(accessory) && accessory.type === Switch ? accessory.props : null;
+}
+
 export function ListRow({
   title,
   subtitle,
@@ -109,8 +117,20 @@ export function ListRow({
     </View>
   );
   if (!onPress) {
+    const toggle = switchOf(accessory);
+    const off = !!(disabled || toggle?.disabled);
     return (
-      <View accessible accessibilityLabel={label}>
+      <View
+        accessible
+        accessibilityLabel={label}
+        {...(toggle && {
+          accessibilityRole: 'switch',
+          accessibilityState: { checked: !!toggle.value, disabled: off },
+          onAccessibilityTap: () => {
+            if (!off) toggle.onValueChange?.(!toggle.value);
+          },
+        })}
+      >
         {content(false)}
       </View>
     );

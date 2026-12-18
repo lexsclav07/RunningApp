@@ -4,29 +4,15 @@ import { StyleSheet, View } from 'react-native';
 import { climbTimes, formatClock, formatDelta, formatDistance, formatFinish, raceResult, routeStats } from '@/core';
 import { FinishTimeChart } from '@/features/charts/Charts';
 import { RaceMark, resultText, useRaceMarkSize } from '@/features/runs/RaceMark';
-import { effortShort } from '@/features/runs/effort';
-import { facts, sampleTag } from '@/features/runs/facts';
+import { facts, runFacts, timesToTellApart } from '@/features/runs/facts';
 import { ghostRecordFor, recordText } from '@/features/runs/race';
-import type { RouteRecord, RunRecord } from '@/data';
+import type { RunRecord } from '@/data';
+import { countedRuns } from '@/state/counted-runs';
 import { useRoute, useRuns } from '@/state/data-store';
 import { Button, GhostMark, ListRow, ListSection, Screen, Tile, TileGrid, space } from '@/ui';
-import { formatDay, formatTime } from '@/ui/dates';
+import { formatDay } from '@/ui/dates';
 
 const TREND = { improving: 'Improving', declining: 'Slowing', steady: 'Steady' } as const;
-
-/**
- * What a run's row says under its date. Only one line of about two facts fits beside the time and the
- * mark, so the effort shows where there's room; the run's own page has it all.
- */
-function runFacts(run: RunRecord, route: RouteRecord, time: string | null): string {
-  const labels = [
-    time,
-    run.id === route.baselineRunId ? 'Baseline' : null,
-    run.id === route.referenceRunId ? 'Reference' : null,
-    run.isSample ? sampleTag({ name: route.name, isSample: true }) : run.source === 'simulated' ? 'Simulated' : null,
-  ].filter(Boolean);
-  return facts(...labels, labels.length < 2 ? effortShort(run.effort) : null);
-}
 
 export default function RouteHistory() {
   const { routeId } = useLocalSearchParams<{ routeId: string }>();
@@ -35,12 +21,16 @@ export default function RouteHistory() {
   const mark = useRaceMarkSize();
   if (!route || !runs) return <Screen>{null}</Screen>;
 
-  const stats = routeStats(
-    runs.map((r) => ({ id: r.id, startedAt: r.startedAt, finishSec: r.finishSec, distance: r.distance ?? 0 })),
-    route.baselineRunId,
-  );
-  // between the times as shown, as Compare does
-  const change = stats.latest && stats.baselineSec !== null ? Math.floor(stats.latest.finishSec) - Math.floor(stats.baselineSec) : null;
+  const input = (list: readonly RunRecord[]) =>
+    list.map((r) => ({ id: r.id, startedAt: r.startedAt, finishSec: r.finishSec, distance: r.distance ?? 0 }));
+  const stats = routeStats(input(runs), route.baselineRunId);
+  // bests only from the runs that count toward them (no simulated run on a real route), as on the Routes
+  // list and in a run; the other figures are over every run listed here
+  const counted = countedRuns(route, runs);
+  const countedIds = new Set(counted.map((r) => r.id));
+  const best = routeStats(input(counted), route.baselineRunId).best;
+  // between the times as shown (formatFinish rounds them), as Compare does
+  const change = stats.latest && stats.baselineSec !== null ? Math.round(stats.latest.finishSec) - Math.round(stats.baselineSec) : null;
   const ghost = ghostRecordFor(route.isSample, runs);
   const results = runs.map(raceResult);
   const raced = results.some((r) => r !== null);
@@ -49,10 +39,9 @@ export default function RouteHistory() {
     const at = stats.series.find((s) => s.runId === run?.runId)?.startedAt;
     return at === undefined ? undefined : formatDay(at);
   };
-  // the time of day tells apart runs on one day
-  const days = runs.map((r) => formatDay(r.startedAt));
+  const times = timesToTellApart(runs);
 
-  // per hill: best time (and when), and the latest time, over every run that reached its top
+  // per hill: best time (and when) over the runs that count, and the latest time over every run, that reached its top
   const hills = route.climbs.map((c, i) => {
     let best: { sec: number; at: number } | null = null;
     let latest: number | null = null;
@@ -60,7 +49,7 @@ export default function RouteHistory() {
       const t = run.summary?.route ? climbTimes(run.summary.route.profile, [c])[0] : null;
       if (t === null || !(t > 0)) continue;
       latest = t;
-      if (!best || t < best.sec) best = { sec: t, at: run.startedAt };
+      if (countedIds.has(run.id) && (!best || t < best.sec)) best = { sec: t, at: run.startedAt };
     }
     return { i, c, best, latest };
   });
@@ -70,7 +59,7 @@ export default function RouteHistory() {
       <Stack.Screen options={{ title: route.name, headerLargeTitleEnabled: false }} />
       <TileGrid>
         {ghost ? <Tile label="Ghost Record" value={recordText(ghost)} detail="wins–losses vs the ghost" hero={<GhostMark size={56} />} /> : null}
-        <Tile label="Best" value={stats.best ? formatFinish(stats.best.finishSec) : '—'} detail={dayOf(stats.best)} />
+        <Tile label="Best" value={best ? formatFinish(best.finishSec) : '—'} detail={dayOf(best)} />
         <Tile label="Latest" value={stats.latest ? formatFinish(stats.latest.finishSec) : '—'} detail={dayOf(stats.latest)} />
         <Tile
           label="Average"
@@ -87,7 +76,7 @@ export default function RouteHistory() {
       {stats.series.length > 0 ? (
         <ListSection header="Finish Times" footer={stats.series.length > 1 ? 'Faster runs plot higher. The dashed line is your original baseline.' : undefined}>
           <View style={styles.chart}>
-            <FinishTimeChart series={stats.series} baselineSec={stats.baselineSec} bestRunId={stats.best?.runId ?? null} />
+            <FinishTimeChart series={stats.series} baselineSec={stats.baselineSec} bestRunId={best?.runId ?? null} />
           </View>
         </ListSection>
       ) : null}
@@ -96,8 +85,8 @@ export default function RouteHistory() {
         {runs.map((r, i) => (
           <ListRow
             key={r.id}
-            title={days[i]}
-            subtitle={runFacts(r, route, days.indexOf(days[i]) !== days.lastIndexOf(days[i]) ? formatTime(r.startedAt) : null)}
+            title={formatDay(r.startedAt)}
+            subtitle={runFacts(r, route, times[i])}
             value={r.finishSec !== null ? formatFinish(r.finishSec) : 'DNF'}
             numericValue
             accessory={

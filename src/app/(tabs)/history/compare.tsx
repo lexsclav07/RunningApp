@@ -2,10 +2,11 @@ import { Stack, useLocalSearchParams } from 'expo-router';
 import { useState } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { buildCheckpoints, checkpointInterval, compareProfiles, formatClock, formatDelta, formatDistance, formatFinish } from '@/core';
+import { buildCheckpoints, checkpointInterval, compareProfiles, formatDelta, formatDistance, formatFinish } from '@/core';
+import { runFacts, timesToTellApart } from '@/features/runs/facts';
 import { useRoute, useRuns } from '@/state/data-store';
 import { Icon, ListRow, ListSection, Screen, Text, space, useTheme } from '@/ui';
-import { formatDay } from '@/ui/dates';
+import { formatDay, formatDayTime } from '@/ui/dates';
 
 /** Ahead, behind, or neither when it shows as 00:00. `diff` is B's time less A's (whole s). */
 const diffColor = (diff: number) => (diff === 0 ? 'secondaryLabel' : diff < 0 ? 'aheadText' : 'behindText');
@@ -23,9 +24,15 @@ export default function CompareRuns() {
   if (!route || !runs) return <Screen>{null}</Screen>;
 
   const done = runs.filter((r) => r.summary?.route?.completed);
-  const defaults = [route.baselineRunId, done.find((r) => r.id !== route.baselineRunId)?.id].filter((x): x is string => !!x);
+  // the baseline against the newest run you ran yourself (a sample route's runs are all simulated), else the newest
+  const others = done.filter((r) => r.id !== route.baselineRunId);
+  const other = others.find((r) => r.isSample || r.source !== 'simulated') ?? others[0];
+  const defaults = [route.baselineRunId, other?.id].filter((x): x is string => !!x);
+  const times = timesToTellApart(done);
   const sel = picked ?? defaults;
   const [a, b] = sel.map((id) => done.find((r) => r.id === id));
+  // A and B on one day are told apart by the time
+  const when = (t: number) => (a && b && formatDay(a.startedAt) === formatDay(b.startedAt) ? formatDayTime(t) : formatDay(t));
 
   const toggle = (id: string) => {
     const cur = sel.includes(id) ? sel.filter((x) => x !== id) : [...sel, id].slice(-2);
@@ -44,18 +51,18 @@ export default function CompareRuns() {
             checkpointInterval(route.geometry.length),
           ).map((c) => c.d),
           // the difference between the times as shown, so each row adds up
-        ).map((r) => ({ ...r, diff: Math.floor(r.b) - Math.floor(r.a) }))
+        ).map((r) => ({ ...r, diff: Math.round(r.b) - Math.round(r.a) }))
       : [];
 
   return (
     <Screen>
       <Stack.Screen options={{ title: 'Compare', headerLargeTitleEnabled: false }} />
       <ListSection header="Choose Two Runs">
-        {done.map((r) => (
+        {done.map((r, i) => (
           <ListRow
             key={r.id}
             title={formatDay(r.startedAt)}
-            subtitle={r.id === route.baselineRunId ? 'Baseline' : r.id === route.referenceRunId ? 'Reference' : undefined}
+            subtitle={runFacts(r, route, times[i])}
             value={r.finishSec !== null ? formatFinish(r.finishSec) : undefined}
             numericValue
             chevron={false}
@@ -78,7 +85,7 @@ export default function CompareRuns() {
 
       {rows.length > 0 && a && b ? (
         <ListSection
-          header={`A ${formatDay(a.startedAt)} · B ${formatDay(b.startedAt)}`}
+          header={`A ${when(a.startedAt)} · B ${when(b.startedAt)}`}
           footer="Elapsed time at each checkpoint. The last column is how far B was ahead (+) or behind (−) of A at that point."
         >
           <View style={styles.row}>
@@ -93,16 +100,16 @@ export default function CompareRuns() {
               key={r.d}
               style={styles.row}
               accessible
-              accessibilityLabel={`${formatDistance(r.d)}: A ${formatClock(r.a)}, B ${formatClock(r.b)}, B ${formatDelta(-r.diff)}`}
+              accessibilityLabel={`${formatDistance(r.d)}: A ${formatFinish(r.a)}, B ${formatFinish(r.b)}, B ${formatDelta(-r.diff)}`}
             >
               <Text {...CELL} style={styles.first}>
                 {formatDistance(r.d)}
               </Text>
               <Text {...CELL} style={styles.col}>
-                {formatClock(r.a)}
+                {formatFinish(r.a)}
               </Text>
               <Text {...CELL} style={styles.col}>
-                {formatClock(r.b)}
+                {formatFinish(r.b)}
               </Text>
               <Text {...CELL} weight="600" color={diffColor(r.diff)} style={styles.diff}>
                 {formatDelta(-r.diff)}

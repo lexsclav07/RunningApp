@@ -1,5 +1,4 @@
-import { router, useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { router } from 'expo-router';
 import { View } from 'react-native';
 
 import { formatClock, formatDistance, formatFinish, formatPace } from '@/core';
@@ -12,6 +11,7 @@ import { recordName, recordsFor } from '@/features/runs/records';
 import { useRoutes, useRuns } from '@/state/data-store';
 import { EmptyState, GhostMark, ListRow, ListSection, Screen, SectionHeader, Tile, TileGrid, space } from '@/ui';
 import { formatDay, formatRelativeDay } from '@/ui/dates';
+import { useNow } from '@/ui/use-now';
 
 /** "15.4 km" for a week: with two decimals it would shrink to fit its tile. */
 const weekDistance = (m: number) => (Math.round(m) < 1000 ? formatDistance(m) : `${(m / 1000).toFixed(1)} km`);
@@ -19,9 +19,8 @@ const weekDistance = (m: number) => (Math.round(m) < 1000 ? formatDistance(m) : 
 export default function HistoryScreen() {
   const { data: routes } = useRoutes();
   const { data: runs } = useRuns();
-  // "this week" moves on whenever the tab is shown again
-  const [now, setNow] = useState(Date.now);
-  useFocusEffect(useCallback(() => setNow(Date.now()), []));
+  // "this week" and "today" move on when the tab is shown again, and when the app comes back to it
+  const now = useNow();
   if (!routes || !runs) return <Screen>{null}</Screen>;
   const withRuns = routes.filter((r) => r.runCount > 0);
   if (withRuns.length === 0) {
@@ -57,7 +56,7 @@ export default function HistoryScreen() {
               subtitle={facts(
                 `${r.runCount} run${r.runCount === 1 ? '' : 's'}`,
                 ghost ? `Ghost ${recordText(ghost)}` : null,
-                r.lastRunAt ? formatRelativeDay(r.lastRunAt) : null,
+                r.lastRunAt ? formatRelativeDay(r.lastRunAt, now) : null,
                 sampleTag(r),
               )}
               value={r.bestSec !== null ? formatFinish(r.bestSec) : undefined}

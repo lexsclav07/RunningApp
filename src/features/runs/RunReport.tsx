@@ -235,7 +235,8 @@ export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord |
                 icon={pr ? 'star.fill' : 'stopwatch'}
                 iconColor={pr ? colors.accent : colors.secondaryLabel}
                 title={recordName(e.distance)}
-                subtitle={facts(`${formatPace((e.sec / e.distance) * 1000)} /km`, pr ? 'Personal record' : null)}
+                // the 1 km effort is its own pace
+                subtitle={facts(e.distance === 1000 ? null : `${formatPace((e.sec / e.distance) * 1000)} /km`, pr ? 'Personal record' : null)}
                 value={formatClock(e.sec)}
                 numericValue
               />

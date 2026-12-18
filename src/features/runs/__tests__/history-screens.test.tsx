@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { fireEvent, render, screen, within } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
+import { router } from 'expo-router';
+import { AppState, StyleSheet, type AppStateStatus } from 'react-native';
 
 import CompareRuns from '@/app/(tabs)/history/compare';
 import HistoryScreen from '@/app/(tabs)/history/index';
@@ -8,7 +9,8 @@ import RouteHistory from '@/app/(tabs)/history/[routeId]';
 import RoutesScreen from '@/app/(tabs)/routes/index';
 import type { RunSummary, TimeProfile } from '@/core';
 import type { RouteListItem, RouteRecord, RunRecord } from '@/data';
-import { formatDay, formatTime } from '@/ui/dates';
+import { setRunMode } from '@/state/selection';
+import { formatDay, formatDayTime, formatTime } from '@/ui/dates';
 import { palettes } from '@/ui/theme';
 
 const mockDb: { route?: RouteRecord; routes?: RouteListItem[]; runs?: RunRecord[] } = { routes: [], runs: [] };
@@ -17,10 +19,13 @@ jest.mock('@/state/data-store', () => ({
   useRoute: () => ({ data: mockDb.route }),
   useRuns: () => ({ data: mockDb.runs }),
 }));
+/** The screen's focus effect: called when a test shows the screen again. */
+const mockFocus: { effect?: () => void } = {};
+jest.mock('@/state/selection', () => ({ setRunMode: jest.fn() }));
 jest.mock('expo-router', () => ({
   Stack: { Screen: () => null },
-  router: { push: jest.fn() },
-  useFocusEffect: () => {},
+  router: { push: jest.fn(), navigate: jest.fn() },
+  useFocusEffect: (effect: () => void) => (mockFocus.effect = effect),
   useLocalSearchParams: () => ({ routeId: 'loop' }),
 }));
 
@@ -66,11 +71,25 @@ const listed = (id: string, name: string, o: Partial<RouteListItem> = {}): Route
   ...o,
 });
 
+/** The app comes back to the foreground (or goes to the background). */
+async function appState(state: AppStateStatus) {
+  for (const [, listener] of jest.mocked(AppState.addEventListener).mock.calls) await act(async () => void (listener as (s: AppStateStatus) => void)(state));
+}
+
+/** Sunday 13 Dec 2026, 7 pm: the last day of a week. */
+const SUNDAY = new Date(2026, 11, 13, 19).getTime();
+/** Sets the clock: the screens read it through Date.now. */
+const clock = (ms: number) => jest.spyOn(Date, 'now').mockReturnValue(ms);
+afterEach(() => {
+  jest.restoreAllMocks();
+});
+
 /** The group headings on screen, top to bottom. */
 const headings = () => screen.getAllByRole('header').map((h) => h.props.children as string);
 const hidden = { includeHiddenElements: true };
 
 beforeEach(() => {
+  jest.mocked(AppState.addEventListener).mockClear();
   mockDb.route = {
     id: 'loop',
     name: 'Loop',
@@ -159,6 +178,22 @@ describe('History tab', () => {
     expect(screen.getByText('1 run · Yesterday · Sample')).toBeTruthy();
   });
 
+  it('moves on to the new day and week when the app comes back to this tab', async () => {
+    clock(SUNDAY);
+    mockDb.runs = [run('sunday', 0, 586, null)];
+    mockDb.routes = [listed('loop', 'Loop', { lastRunAt: SUNDAY })];
+    await render(<HistoryScreen />);
+    expect(screen.getByText('1 run · Today')).toBeTruthy();
+    expect(screen.getByLabelText('Runs 1')).toBeTruthy();
+    // Monday morning, the app was left in memory on History
+    clock(SUNDAY + 13 * 3_600_000);
+    await appState('background');
+    expect(screen.getByText('1 run · Today')).toBeTruthy();
+    await appState('active');
+    expect(screen.getByText('1 run · Yesterday')).toBeTruthy();
+    expect(screen.getByLabelText('Runs 0')).toBeTruthy();
+  });
+
   it('shows the ghost before the first run', async () => {
     mockDb.routes = [];
     mockDb.runs = [];
@@ -174,6 +209,33 @@ describe('Routes tab', () => {
     await render(<RoutesScreen />);
     expect(screen.getByText('2.00 km · Yesterday')).toBeTruthy();
     expect(screen.getByText('2.00 km · Yesterday · Sample')).toBeTruthy();
+  });
+
+  it('says how long ago each route was run as of today, though the app stayed in memory', async () => {
+    clock(SUNDAY);
+    mockDb.routes = [listed('loop', 'Loop', { lastRunAt: SUNDAY })];
+    await render(<RoutesScreen />);
+    expect(screen.getByText('2.00 km · Today')).toBeTruthy();
+    // Tuesday, back in the app
+    clock(SUNDAY + 2 * DAY);
+    await appState('active');
+    expect(screen.getByText('2.00 km · 2 days ago')).toBeTruthy();
+    // Wednesday, the tab shown again
+    clock(SUNDAY + 3 * DAY);
+    await act(async () => mockFocus.effect!());
+    expect(screen.getByText('2.00 km · 3 days ago')).toBeTruthy();
+  });
+
+  it('opens the Run tab set to record, with or without routes', async () => {
+    const { rerender } = await render(<RoutesScreen />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Record New Route' }));
+    expect(setRunMode).toHaveBeenLastCalledWith('record');
+    expect(router.navigate).toHaveBeenLastCalledWith('/');
+    jest.mocked(setRunMode).mockClear();
+    mockDb.routes = [];
+    await rerender(<RoutesScreen />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Record a Route' }));
+    expect(setRunMode).toHaveBeenLastCalledWith('record');
   });
 
   it('shows the ghost before the first route', async () => {
@@ -219,13 +281,16 @@ describe('Route history', () => {
   });
 
   it('compares with the baseline to the second, as the times are shown', async () => {
-    mockDb.runs = [run('close', 1, 600.1, 0.8), run('recording', 9, 600.9, 0, { mode: 'record' })];
+    // both 24:45, though 0.8 s apart
+    mockDb.runs = [run('close', 1, 1484.6, 0.8), run('recording', 9, 1485.4, 0, { mode: 'record' })];
     const { rerender } = await render(<RouteHistory />);
+    expect(screen.getByLabelText('Latest 24:45, ' + formatDay(mockDb.runs[0].startedAt))).toBeTruthy();
     expect(screen.getByLabelText('vs Baseline 00:00, the same')).toBeTruthy();
-    // 9:45 against 10:00, though 14.8 s apart
-    mockDb.runs = [run('won', 1, 585.6, 14.8), run('recording', 9, 600.4, 0, { mode: 'record' })];
+    // 24:46 against 24:45, though 0.2 s apart
+    mockDb.runs = [run('slower', 1, 1485.6, -0.2), run('recording', 9, 1485.4, 0, { mode: 'record' })];
     await rerender(<RouteHistory />);
-    expect(screen.getByLabelText('vs Baseline +00:15, faster')).toBeTruthy();
+    expect(screen.getByLabelText('Latest 24:46, ' + formatDay(mockDb.runs[0].startedAt))).toBeTruthy();
+    expect(screen.getByLabelText('vs Baseline −00:01, slower')).toBeTruthy();
   });
 
   it('gives a hill’s shape and its times a line each', async () => {
@@ -234,6 +299,25 @@ describe('Route history', () => {
     await render(<RouteHistory />);
     const line = screen.getByText(/40 m up/).props.children as string;
     expect(line.split('\n').map((l) => l.replace(/\u00a0/g, ' '))).toEqual(['1.00 km · 40 m up · 4%', `set ${formatDay(mockDb.runs![1].startedAt)} · latest 5:05`]);
+  });
+
+  it('takes the bests from real runs only: a faster simulated run is listed, but is no best', async () => {
+    mockDb.route!.climbs = [{ startD: 0, endD: 1000, gain: 40, avgGrade: 0.04 }] as RouteRecord['climbs'];
+    mockDb.runs = [run('simulated', 0, 500, 90, { source: 'simulated' }), run('real', 2, 610, -10), run('recording', 9, 600, 0, { mode: 'record' })];
+    await render(<RouteHistory />);
+    const [simulated, , recording] = mockDb.runs;
+    expect(screen.getByLabelText(`Best 10:00, ${formatDay(recording.startedAt)}`)).toBeTruthy();
+    expect(screen.getByLabelText(`Latest 8:20, ${formatDay(simulated.startedAt)}`)).toBeTruthy();
+    // the hill: best 5:00 (the recording), latest the simulated run's 4:10
+    const line = screen.getByText(/40 m up/).props.children as string;
+    expect(line.split('\n')[1].replace(/\u00a0/g, ' ')).toBe(`set ${formatDay(recording.startedAt)} · latest 4:10`);
+    expect(screen.getByLabelText(/^Hill 1.*, 5:00$/)).toBeTruthy();
+  });
+
+  it('counts simulated runs toward the bests on a route recorded with simulated GPS', async () => {
+    mockDb.runs = [run('simulated', 0, 500, 90, { source: 'simulated' }), run('recording', 9, 600, 0, { mode: 'record', source: 'simulated' })];
+    await render(<RouteHistory />);
+    expect(screen.getByLabelText(`Best 8:20, ${formatDay(mockDb.runs[0].startedAt)}`)).toBeTruthy();
   });
 
   it('says each race’s result in its row, and nothing for the recording or an unfinished run', async () => {
@@ -345,22 +429,69 @@ describe('Compare', () => {
     expect(colorOf('−00:05')).toBe(palettes.light.behindText);
   });
 
-  it('subtracts the times as they are shown', async () => {
-    mockDb.runs = [run('won', 1, 585.6, 14.8, { midway: 299.8 }), run('recording', 9, 600.4, 0, { mode: 'record', midway: 300.2 })];
-    await render(<CompareRuns />);
-    // 10:00 and 9:45, though 14.8 s apart, then 5:00 and 4:59, though 0.4 s apart
-    expect(screen.getByLabelText('2.00 km: A 10:00, B 9:45, B +00:15')).toBeTruthy();
-    expect(screen.getByText('+00:15')).toBeTruthy();
-    expect(screen.getByLabelText('1.00 km: A 5:00, B 4:59, B +00:01')).toBeTruthy();
+  it('subtracts the times as they are shown, and shows them as the list does', async () => {
+    mockDb.runs = [run('won', 1, 1484.6, 0.8, { midway: 742.3 }), run('recording', 9, 1485.4, 0, { mode: 'record', midway: 742.7 })];
+    const { rerender } = await render(<CompareRuns />);
+    // both 24:45 in the list and at the finish, though 0.8 s apart
+    expect(screen.getAllByRole('button').map((b) => b.props.accessibilityLabel)).toEqual([
+      expect.stringContaining('24:45, Run B'),
+      expect.stringContaining('24:45, Run A'),
+    ]);
+    expect(screen.getByLabelText('2.00 km: A 24:45, B 24:45, B 00:00')).toBeTruthy();
+    // 12:23 and 12:22, though 0.4 s apart
+    expect(screen.getByLabelText('1.00 km: A 12:23, B 12:22, B +00:01')).toBeTruthy();
     expect(colorOf('+00:01')).toBe(palettes.light.aheadText);
+    // 24:46 against 24:45, though 0.2 s apart
+    mockDb.runs = [run('slower', 1, 1485.6, -0.2), run('recording', 9, 1485.4, 0, { mode: 'record' })];
+    await rerender(<CompareRuns />);
+    expect(screen.getByLabelText('2.00 km: A 24:45, B 24:46, B −00:01')).toBeTruthy();
+    expect(colorOf('−00:01')).toBe(palettes.light.behindText);
   });
 
   it('says which run is A, which is B and which isn’t chosen', async () => {
     const said = () => screen.getAllByRole('button').map((b) => (b.props.accessibilityLabel as string).split(', ').slice(-2).join(', '));
     await render(<CompareRuns />);
-    expect(said()).toEqual(['9:50, Run B', '9:46, Not selected', '10:05, Not selected', '10:00, Run A']);
+    expect(said()).toEqual(['9:50, Not selected', '9:46, Run B', '10:05, Not selected', '10:00, Run A']);
     // a third run takes the first one's place
-    await fireEvent.press(screen.getByRole('button', { name: /9:46/ }));
-    expect(said()).toEqual(['9:50, Run A', '9:46, Run B', '10:05, Not selected', '10:00, Not selected']);
+    await fireEvent.press(screen.getByRole('button', { name: /10:05/ }));
+    expect(said()).toEqual(['9:50, Not selected', '9:46, Run A', '10:05, Run B', '10:00, Not selected']);
+  });
+
+  it('labels a simulated run, and compares the baseline with a real run unless there is none', async () => {
+    const [simulated] = mockDb.runs!;
+    const { rerender } = await render(<CompareRuns />);
+    expect(screen.getByRole('button', { name: `${formatDay(simulated.startedAt)}, Simulated, 9:50, Not selected` })).toBeTruthy();
+    expect(screen.getByRole('button', { name: /9:46, Run B$/ })).toBeTruthy();
+    mockDb.runs = mockDb.runs!.filter((r) => r.id === 'simulated' || r.id === 'recording');
+    await rerender(<CompareRuns />);
+    expect(screen.getByRole('button', { name: /Simulated, 9:50, Run B$/ })).toBeTruthy();
+    // a sample route's runs are all simulated, and are the ones to compare
+    mockDb.route = { ...mockDb.route!, name: 'Sample · Loop', isSample: true };
+    mockDb.runs = [
+      run('tried out', 0, 590, 10, { source: 'simulated' }),
+      run('sample', 1, 586, 14, { source: 'simulated', isSample: true }),
+      run('recording', 9, 600, 0, { mode: 'record', source: 'simulated', isSample: true }),
+    ];
+    await rerender(<CompareRuns />);
+    expect(screen.getByRole('button', { name: /9:46, Run B$/ })).toBeTruthy();
+  });
+
+  it('tells apart two runs on one day, in the list and above the table', async () => {
+    const morning = new Date(2026, 10, 3, 7, 42).getTime();
+    const evening = new Date(2026, 10, 3, 18, 5).getTime();
+    mockDb.runs = [
+      run('evening', 0, 590, 10, { startedAt: evening }),
+      run('recording', 0, 600, 0, { mode: 'record', startedAt: morning }),
+      run('day before', 0, 610, -10, { startedAt: morning - DAY }),
+    ];
+    await render(<CompareRuns />);
+    const at = (t: number) => formatTime(t).replace(/ /g, '\u00a0');
+    expect(screen.getByRole('button', { name: `${formatDay(evening)}, ${at(evening)}, 9:50, Run B` })).toBeTruthy();
+    expect(screen.getByRole('button', { name: `${formatDay(morning)}, ${at(morning)}\u00a0· Baseline\u00a0· Reference, 10:00, Run A` })).toBeTruthy();
+    expect(screen.getByRole('button', { name: `${formatDay(morning - DAY)}, 10:10, Not selected` })).toBeTruthy();
+    expect(headings()[1]).toBe(`A ${formatDayTime(morning)} · B ${formatDayTime(evening)}`.toUpperCase());
+    // on different days, the day says it
+    await fireEvent.press(screen.getByRole('button', { name: /10:10/ }));
+    expect(headings()[1]).toBe(`A ${formatDay(evening)} · B ${formatDay(morning - DAY)}`.toUpperCase());
   });
 });

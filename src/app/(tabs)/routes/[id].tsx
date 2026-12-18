@@ -1,12 +1,13 @@
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { Alert, Platform, Share, StyleSheet, View } from 'react-native';
 
-import { formatDistance, formatFinish, resolveTargetFinish } from '@/core';
+import { formatDistance, formatFinish, targetFinishOrNull } from '@/core';
 import { deleteRoute, duplicateRoute, renameRoute } from '@/data';
 import { ElevationProfile, RouteShape } from '@/features/charts/Charts';
 import { shareRouteGpx } from '@/services/export';
+import { countedRuns } from '@/state/counted-runs';
 import { useMutation, useRoute, useRuns } from '@/state/data-store';
-import { selectRoute } from '@/state/selection';
+import { selectRoute, setRunMode } from '@/state/selection';
 import { startLinkFor } from '@/state/start-link';
 import { Button, ListRow, ListSection, Screen, space } from '@/ui';
 import { formatDayTime } from '@/ui/dates';
@@ -21,8 +22,9 @@ export default function RouteDetail() {
   const reference = runs?.find((r) => r.id === route.referenceRunId);
   const baseline = runs?.find((r) => r.id === route.baselineRunId);
   const refFinish = reference?.finishSec ?? null;
-  const target = route.target && refFinish !== null ? resolveTargetFinish(refFinish, route.target) : null;
-  const best = runs?.reduce<number | null>((m, r) => (r.finishSec !== null && (m === null || r.finishSec < m) ? r.finishSec : m), null) ?? null;
+  const target = route.target && refFinish !== null ? targetFinishOrNull(refFinish, route.target) : null;
+  // over the runs that count toward bests (no simulated run on a real route), as on the Routes list
+  const best = countedRuns(route, runs ?? []).reduce<number | null>((m, r) => (r.finishSec !== null && (m === null || r.finishSec < m) ? r.finishSec : m), null);
 
   const rename = () => {
     if (Platform.OS !== 'ios') return;
@@ -134,6 +136,7 @@ export default function RouteDetail() {
           icon="play.fill"
           onPress={() => {
             selectRoute(route.id);
+            setRunMode('route');
             router.navigate('/');
           }}
         />

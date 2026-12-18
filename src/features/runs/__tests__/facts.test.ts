@@ -1,6 +1,8 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { facts, sampleTag } from '../facts';
+import { formatTime } from '@/ui/dates';
+
+import { facts, sampleTag, timesToTellApart } from '../facts';
 
 describe('facts', () => {
   it('joins what there is, and breaks lines only between facts', () => {
@@ -17,5 +19,18 @@ describe('sampleTag', () => {
     expect(sampleTag({ name: 'My Loop', isSample: true })).toBe('Sample');
     expect(sampleTag({ name: 'Sample · Riverside Hills', isSample: true })).toBeNull();
     expect(sampleTag({ name: 'My Loop', isSample: false })).toBeNull();
+  });
+});
+
+describe('timesToTellApart', () => {
+  it('gives the time of day only to runs that share their day', () => {
+    const morning = new Date(2026, 10, 3, 7, 42).getTime();
+    const evening = new Date(2026, 10, 3, 18, 5).getTime();
+    const day = 86_400_000;
+    expect(timesToTellApart([{ startedAt: evening }, { startedAt: morning }, { startedAt: morning - day }])).toEqual([
+      formatTime(evening),
+      formatTime(morning),
+      null,
+    ]);
   });
 });

@@ -40,6 +40,12 @@ describe('weeklyActivity', () => {
     expect(a.summary.thisWeek.runs).toBe(1);
   });
 
+  it('counts a run once when its route was duplicated', () => {
+    // a duplicated route copies its runs, start time and all
+    const a = weeklyActivity([run({ id: 'copy', routeId: 'copy' }), run({}), run({ id: 'other', startedAt: NOW - 2 * DAY })], NOW)!;
+    expect(a.summary.thisWeek).toMatchObject({ runs: 2, distance: 10_000 });
+  });
+
   it('is absent with nothing to count', () => {
     expect(weeklyActivity(undefined, NOW)).toBeNull();
     expect(weeklyActivity([], NOW)).toBeNull();

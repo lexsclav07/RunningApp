@@ -2,7 +2,7 @@ import { router } from 'expo-router';
 
 import { formatDistance, formatFinish } from '@/core';
 import { useRoutes } from '@/state/data-store';
-import { selectRoute, useSelectedRouteId } from '@/state/selection';
+import { selectRoute, setRunMode, useSelectedRouteId } from '@/state/selection';
 import { EmptyState, Icon, ListRow, ListSection, Screen, useTheme } from '@/ui';
 
 export default function SelectRoute() {
@@ -24,6 +24,7 @@ export default function SelectRoute() {
             accessory={r.id === selected ? <Icon name="checkmark" size={16} weight="semibold" color={colors.accent} fallback="✓" /> : undefined}
             onPress={() => {
               selectRoute(r.id);
+              setRunMode('route');
               router.back();
             }}
           />

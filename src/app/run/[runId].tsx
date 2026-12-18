@@ -30,10 +30,13 @@ export default function RunDetail() {
       { text: 'Cancel', style: 'cancel' },
       { text: 'Replace', style: 'destructive', onPress: () => void mutate((db) => replaceBaseline(db, route.id, run.id)).catch(fail) },
     ]);
+  // what keeps the run, and what another run's page offers to free it
+  const kept = [isReference && 'reference', isBaseline && 'original baseline'].filter(Boolean).join(' and ');
+  const freeWith = [isReference && 'Use as Reference', isBaseline && 'Replace Original Baseline'].filter(Boolean).join(' and ');
   const remove = () =>
-    Alert.alert('Delete This Run?', isReference || isBaseline ? 'It is this route’s reference or baseline, so it cannot be deleted. Choose another reference first.' : 'This cannot be undone.', [
+    Alert.alert('Delete This Run?', kept ? `This is the route’s ${kept}. To delete it, open another run and choose ${freeWith} first.` : 'This cannot be undone.', [
       { text: 'Cancel', style: 'cancel' },
-      ...(isReference || isBaseline
+      ...(kept
         ? []
         : [
             {

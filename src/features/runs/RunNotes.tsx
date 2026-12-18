@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Pressable, StyleSheet, TextInput, View } from 'react-native';
 
 import { EFFORT_MAX, NOTE_MAX_LENGTH, updateRunNotes, type RunRecord } from '@/data';
@@ -63,22 +63,32 @@ export function RunNotes({ run }: { run: RunRecord }) {
   // local copies keep typing and tapping instant; the database catches up behind them
   const [effort, setEffort] = useState(run.effort);
   const [draft, setDraft] = useState(run.note ?? '');
+  // the note as typed and as last saved. Done in the header closes the screen with the keyboard still up,
+  // and then the field never reports that editing ended, so what's left unsaved is saved as it closes.
+  const note = useRef({ typed: run.note ?? '', saved: run.note });
 
   const changeEffort = (v: number | null) => {
     setEffort(v);
     void mutate((db) => updateRunNotes(db, run.id, { effort: v }));
   };
-  const saveNote = () => {
-    if ((draft.trim() || null) === run.note) return;
-    void mutate((db) => updateRunNotes(db, run.id, { note: draft }));
+  const changeNote = (text: string) => {
+    note.current.typed = text;
+    setDraft(text);
   };
+  const saveNote = useCallback(() => {
+    const { typed, saved } = note.current;
+    if ((typed.trim() || null) === saved) return;
+    note.current.saved = typed.trim() || null;
+    void mutate((db) => updateRunNotes(db, run.id, { note: typed }));
+  }, [mutate, run.id]);
+  useEffect(() => saveNote, [saveNote]);
 
   return (
     <ListSection header="How It Felt" footer="Effort uses the 1–10 scale from Apple’s Workout app. Notes stay on this iPhone.">
       <EffortPicker value={effort} onChange={changeEffort} />
       <TextInput
         value={draft}
-        onChangeText={setDraft}
+        onChangeText={changeNote}
         onEndEditing={saveNote}
         multiline
         maxLength={NOTE_MAX_LENGTH}

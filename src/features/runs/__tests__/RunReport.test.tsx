@@ -357,3 +357,14 @@ describe('RunReport: Hills', () => {
     expect(screen.getByText('600 m · 30 m up · Best 1:33').props.children).toBe('600\u00a0m\u00a0· 30\u00a0m\u00a0up\u00a0· Best\u00a01:33');
   });
 });
+
+describe('RunReport: Best Efforts', () => {
+  it('leaves out the pace of the 1 km effort, which is its time', async () => {
+    const run = race({ ghost: 14 });
+    run.summary!.bestEfforts = [{ distance: 1000, sec: 266.6 }, { distance: 5000, sec: 1456 }];
+    await report(run);
+    // 4:26.6 would read 4:26 at 4:27 /km
+    expect(screen.getByLabelText('1 km, Personal record, 4:26')).toBeTruthy();
+    expect(screen.getByLabelText('5 km, 4:51 /km · Personal record, 24:16')).toBeTruthy();
+  });
+});

@@ -4,11 +4,20 @@ import type { RunRecord } from '@/data';
 /** Weeks shown in the History chart. */
 export const WEEKS = 8;
 
-/** The runs totals and records count: real GPS runs, or the sample runs while there are no real ones. */
+/**
+ * The runs totals and records count: real GPS runs, or the sample runs while there are no real ones. Each
+ * run counts once: a duplicated route's copies keep their start time, and no two runs can start together.
+ */
 export function countedRuns(runs: readonly RunRecord[]): { counted: RunRecord[]; sample: boolean } {
   const real = runs.filter((r) => !r.isSample && r.source === 'gps');
   const sample = real.length === 0;
-  return { counted: sample ? runs.filter((r) => r.isSample) : real, sample };
+  const starts = new Set<number>();
+  const counted = (sample ? runs.filter((r) => r.isSample) : real).filter((r) => {
+    if (starts.has(r.startedAt)) return false;
+    starts.add(r.startedAt);
+    return true;
+  });
+  return { counted, sample };
 }
 
 /**

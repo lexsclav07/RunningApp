@@ -1,13 +1,13 @@
 import { Stack, router, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { Alert, StyleSheet, TextInput, View } from 'react-native';
 
-import { buildRouteFromRecording, formatDistance, formatFinish } from '@/core';
-import { createRouteFromRun, deleteRun, getRunEvents, setReferenceRun } from '@/data';
+import { MIN_ROUTE_LENGTH, buildRouteFromRecording, formatDistance, formatFinish } from '@/core';
+import { createRouteFromRun, deleteRun, getRunEvents, setReferenceRun, type RouteRecord } from '@/data';
 import { RunNotes } from '@/features/runs/RunNotes';
 import { RunReport } from '@/features/runs/RunReport';
 import { useMutation, useRoute, useRunRecord } from '@/state/data-store';
-import { selectRoute } from '@/state/selection';
+import { selectRoute, setRunMode } from '@/state/selection';
 import { Button, ListSection, Screen, Text, space, type as typeScale, useTheme } from '@/ui';
 import { formatDay } from '@/ui/dates';
 
@@ -19,6 +19,9 @@ export default function Summary() {
   const { colors } = useTheme();
   const [name, setName] = useState('');
   const [busy, setBusy] = useState(false);
+  // a save under way, or done: Done on the keyboard still works while Save Route is working, and the
+  // recording can make only one route
+  const saving = useRef(false);
 
   const done = () => router.dismissAll();
   const header = <Stack.Screen options={{ headerShown: true, title: 'Summary', headerRight: () => (run?.mode === 'record' && !run.routeId ? null : <Button variant="plain" title="Done" onPress={done} />) }} />;
@@ -29,9 +32,12 @@ export default function Summary() {
   if (run.mode === 'record' && !run.routeId) {
     const fallbackName = `Route · ${formatDay(run.startedAt)}`;
     const save = async () => {
+      if (saving.current) return;
+      saving.current = true;
       setBusy(true);
+      let created: RouteRecord;
       try {
-        const created = await mutate(async (db) => {
+        created = await mutate(async (db) => {
           const built = buildRouteFromRecording(await getRunEvents(db, run.id), { autoPause: run.config.autoPause });
           return createRouteFromRun(db, {
             name: name.trim() || fallbackName,
@@ -42,20 +48,44 @@ export default function Summary() {
             isSample: run.isSample,
           });
         });
-        selectRoute(created.id);
-        router.dismissAll();
-        router.push(`/routes/${created.id}`);
       } catch (e) {
-        Alert.alert('Could Not Save Route', e instanceof Error ? e.message : String(e));
-      } finally {
+        // nothing was saved, so it can be tried again
+        saving.current = false;
         setBusy(false);
+        Alert.alert('Could Not Save Route', e instanceof Error ? e.message : String(e));
+        return;
       }
+      selectRoute(created.id);
+      setRunMode('route');
+      router.dismissAll();
+      router.push(`/routes/${created.id}`);
     };
     const discard = () =>
       Alert.alert("Don't Save This Route?", 'The recording will be deleted.', [
         { text: 'Cancel', style: 'cancel' },
         { text: 'Delete', style: 'destructive', onPress: () => void mutate((db) => deleteRun(db, run.id)).then(done) },
       ]);
+    const summary = run.summary ? `${formatDistance(run.summary.distance)} in ${formatFinish(run.summary.runSec)}. ` : '';
+    // too short to be a route (buildRouteFromRecording would refuse it): say so, rather than offer a name and
+    // a Save that can only fail. Until it is deleted, the app opens it again at every launch.
+    if (run.summary && run.summary.distance < MIN_ROUTE_LENGTH) {
+      return (
+        <Screen>
+          {header}
+          <View style={styles.intro}>
+            <Text variant="title2" align="center">
+              Too Short for a Route
+            </Text>
+            <Text variant="subheadline" color="secondaryLabel" align="center">
+              {summary}A route needs at least {`${MIN_ROUTE_LENGTH}\u00a0m`}, so this recording can’t become your ghost.
+            </Text>
+          </View>
+          <View style={styles.actions}>
+            <Button size="large" variant="destructive" title="Delete Recording" onPress={() => void mutate((db) => deleteRun(db, run.id)).then(done)} />
+          </View>
+        </Screen>
+      );
+    }
     return (
       <Screen>
         {header}
@@ -64,7 +94,7 @@ export default function Summary() {
             Name Your Route
           </Text>
           <Text variant="subheadline" color="secondaryLabel" align="center">
-            {run.summary ? `${formatDistance(run.summary.distance)} in ${formatFinish(run.summary.runSec)}. ` : ''}
+            {summary}
             This run becomes your ghost, and every run after races it.
           </Text>
         </View>
