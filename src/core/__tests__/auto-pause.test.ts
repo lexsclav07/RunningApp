@@ -7,6 +7,7 @@ import {
   CueEngine,
   RunSession,
   buildRouteFromRecording,
+  climbBests,
   makeRoute,
   simulateRun,
   toEvents,
@@ -48,6 +49,36 @@ describe('AutoPause detector', () => {
     a.observe(1000, 0.5);
     expect(a.observe(2000, 2.8)).toBeNull();
     expect(a.pausedMsAt(10_000)).toBe(0);
+  });
+
+  it('resumes on 3 fixes in a row at a slow walk (≥ 0.7 m/s); the stop ends at the fix before them', () => {
+    const a = new AutoPause();
+    a.observe(0, 3);
+    a.observe(1000, 0.2);
+    expect(a.observe(3000, 0.1)).toBe('paused');
+    a.observe(10_000, 0.1);
+    // two walking fixes, then standing again: still paused (Doppler jitter while standing)
+    expect(a.observe(11_000, 0.8)).toBeNull();
+    expect(a.observe(12_000, 0.9)).toBeNull();
+    expect(a.observe(13_000, 0.3)).toBeNull();
+    expect(a.paused).toBe(true);
+    expect(a.observe(14_000, 0.8)).toBeNull();
+    expect(a.observe(15_000, null)).toBeNull(); // no speed: neither breaks nor extends the streak
+    expect(a.observe(16_000, 0.8)).toBeNull();
+    expect(a.observe(17_000, 0.9)).toBe('resumed');
+    expect(a.paused).toBe(false);
+    expect(a.spansUntil(100_000)).toEqual([{ start: 3000, end: 13_000 }]);
+  });
+
+  it('a fast fix after a slow-walk streak ends the stop where the walking began', () => {
+    const a = new AutoPause();
+    a.observe(0, 3);
+    a.observe(1000, 0.2);
+    a.observe(3000, 0.1);
+    a.observe(9000, 0.1);
+    a.observe(10_000, 0.9);
+    expect(a.observe(11_000, 1.5)).toBe('resumed');
+    expect(a.spansUntil(100_000)).toEqual([{ start: 3000, end: 9000 }]);
   });
 
   it('ignores fixes without a Doppler speed', () => {
@@ -100,6 +131,30 @@ describe('auto-pause in a run', () => {
   it('walking up a hill (1.3 m/s) never auto-pauses', () => {
     const walk = toEvents(simulateRun(shape, { speed: (d) => (d > 800 && d < 1000 ? 1.3 : 3), startMs: T0, seed: 32 }).fixes);
     expect(run({ mode: 'record', autoPause: true }, walk).s.summary().autoPausedSec).toBe(0);
+  });
+
+  it('a short stop at the foot of a hill, then walking up at 0.8–1.0 m/s, counts as run time and sets no hill best', () => {
+    // flat to 600 m, a 10 % climb to 830 m, flat after; the route's recording ran up it at 2 m/s
+    const ele = (d: number) => (d < 600 ? 0 : d < 830 ? (d - 600) * 0.1 : 23);
+    const hill = makeRoute('straight', { length: 2000, elevation: ele });
+    const speed = (up: number) => (d: number) => (d >= 600 && d < 830 ? up : 3);
+    const rec = simulateRun(hill, { speed: speed(2), startMs: T0, noiseM: 3, seed: 7 });
+    const ref = buildRouteFromRecording(toEvents(rec.fixes), { autoPause: true });
+    expect(ref.climbs).toHaveLength(1);
+    const route = { geometry: ref.geometry, climbs: ref.climbs };
+    const bests = climbBests([ref.profile], ref.climbs);
+    for (const walk of [0.8, 0.9, 1.0]) {
+      for (const seed of [1, 2]) {
+        // 600 m at 3 m/s: stands 6 s at the foot of the climb, then walks up
+        const fixes = simulateRun(hill, { speed: speed(walk), startMs: T0, noiseM: 3, seed, stops: [{ atSec: 200, durationSec: 6 }] }).fixes;
+        const sum = run({ mode: 'route', route, reference: ref.profile, autoPause: true, climbBests: bests }, toEvents(fixes)).s.summary();
+        expect(sum.autoPausedSec!).toBeLessThanOrEqual(15); // the stop, not the walk
+        const climb = sum.route!.climbs?.[0];
+        expect(climb).toBeDefined();
+        expect(Math.abs(climb!.sec - 230 / walk)).toBeLessThan(0.1 * (230 / walk));
+        expect(climb!.isBest).toBe(false);
+      }
+    }
   });
 
   it('a manual pause during an auto-pause is not counted twice', () => {

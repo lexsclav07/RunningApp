@@ -22,9 +22,16 @@ export function climbBests(profiles: readonly TimeProfile[], climbs: readonly Cl
 }
 
 /**
+ * A first matched sample within this many metres of the route start counts as a step from the start at
+ * run time 0, as on the (0, 0)-anchored time profile, so a climb from the very start is timed.
+ */
+const START_ANCHOR_M = 30;
+
+/**
  * Times each climb live, like SplitTracker: entry and top crossings are interpolated between matched
- * samples. A climb is only timed if the run was below its start when matching began, so starting
- * half-way up a hill never produces a bogus "best".
+ * samples. A climb is only timed if the run was below its start when matching began (or matching began
+ * within START_ANCHOR_M of the route start), so starting half-way up a hill never produces a bogus
+ * "best", and a climb from the start line gets the time History gives it (climbTimes on the profile).
  */
 export class ClimbTracker {
   private readonly climbs: readonly Climb[];
@@ -42,15 +49,18 @@ export class ClimbTracker {
   update(prevProgress: number, prevRunSec: number, progress: number, runSec: number): ClimbResult[] {
     const first = !this.seen;
     this.seen = true;
-    const span = progress - prevProgress;
-    const at = (x: number) => prevRunSec + (span > 0 ? Math.min(1, Math.max(0, (x - prevProgress) / span)) : 0) * (runSec - prevRunSec);
+    // the first sample near the start steps from (0 m, 0 s); any other first sample is only a position
+    const anchored = first && progress <= START_ANCHOR_M;
+    const fromD = anchored ? 0 : prevProgress;
+    const fromSec = anchored ? 0 : prevRunSec;
+    const span = progress - fromD;
+    const at = (x: number) => fromSec + (span > 0 ? Math.min(1, Math.max(0, (x - fromD) / span)) : 0) * (runSec - fromSec);
     const out: ClimbResult[] = [];
     this.climbs.forEach((c, index) => {
       if (this.done.some((r) => r.index === index)) return;
-      // entry: crossed the climb's start in this step (never on the very first sample)
-      if (!this.entered.has(index) && !first && prevProgress < c.startD && progress >= c.startD) {
-        this.entered.set(index, at(c.startD));
-      }
+      // entry: crossed the climb's start in this step (on a first sample, only from the route start)
+      const crossed = anchored ? c.startD <= progress : !first && prevProgress < c.startD && progress >= c.startD;
+      if (!this.entered.has(index) && crossed) this.entered.set(index, at(c.startD));
       const entry = this.entered.get(index);
       if (entry !== undefined && progress >= c.endD) {
         const topSec = at(c.endD);

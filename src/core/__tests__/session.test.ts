@@ -592,10 +592,44 @@ describe('buildRouteFromRecording and computeRunProfile', () => {
     expect(activeFixes(ev).map((x) => x.t)).toEqual([at(1), at(2), at(4)]);
   });
 
-  it(`rejects a recording shorter than ${MIN_ROUTE_LENGTH} m`, () => {
-    expect(() => buildRouteFromRecording([{ type: 'start', t: at(0) }, ...fixEvents(steady(0, 10, 3, 0))])).toThrow(
-      RangeError,
-    );
+  it('a Resume tapped 100 s (300 m) after setting off again: the recording saves and later runs complete', () => {
+    const route = makeRoute('straight', { length: 4000 });
+    // standing at a crossing from 300 s to 310 s; Pause tapped at 305 s, Resume only at 410 s
+    const lateResume = { fromMs: at(305), toMs: at(410) };
+    const sim = (seed: number) =>
+      simulateRun(route, { speed: () => 3, startMs: START, noiseM: 10 / 1.5, seed, stops: [{ atSec: 300, durationSec: 10 }] });
+    for (const seed of [1, 2, 3]) {
+      const b = buildRouteFromRecording(toEvents(sim(seed).fixes, { pauses: [lateResume] }));
+      expect(b.summary.route!.completed).toBe(true);
+      expect(Math.abs(b.geometry.length - 4000)).toBeLessThan(0.02 * 4000);
+      // the same late Resume on a later run of that route: completed, with its finish time
+      const later = sim(seed + 10);
+      const sum = computeRunProfile(b.geometry, b.climbs, b.profile, toEvents(later.fixes, { pauses: [lateResume] }));
+      expect(sum.route!.completed).toBe(true);
+      expect(Math.abs(sum.route!.finishSec! - (4000 / 3 + 10 - 105))).toBeLessThan(15);
+    }
+  });
+
+  it(`rejects a recording shorter than ${MIN_ROUTE_LENGTH} m, in words for the runner`, () => {
+    const short = () => buildRouteFromRecording([{ type: 'start', t: at(0) }, ...fixEvents(steady(0, 23, 3, 0))]);
+    expect(short).toThrow(RangeError);
+    expect(short).toThrow(/^This recording covers 69 m\. A route needs at least 100 m\.$/);
     expect(() => buildRouteFromRecording([])).toThrow(RangeError);
+  });
+
+  it('rejects a recording its replay cannot follow to the end, in words for the runner', () => {
+    // paused after 300 m and carried 1 km on at 10 m/s (a lift); the run ends before the replay, bound to
+    // running speeds, can find the runner again
+    const events: SessionEvent[] = [
+      { type: 'start', t: at(0) },
+      ...fixEvents(steady(0, 100, 3, 0)),
+      { type: 'pause', t: at(101) },
+      { type: 'resume', t: at(200) },
+      ...fixEvents(steady(200, 240, 3, 1300)),
+      { type: 'finish', t: at(241) },
+    ];
+    const build = () => buildRouteFromRecording(events);
+    expect(build).toThrow(RangeError);
+    expect(build).toThrow(/^Only the first 30\d m of this 1\.4\d km recording could be followed, so it can't be saved as a route\.$/);
   });
 });

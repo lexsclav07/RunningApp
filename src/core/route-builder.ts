@@ -1,5 +1,6 @@
 import { detectClimbs } from './elevation';
-import { makeProfile } from './profile';
+import { formatDistance } from './format';
+import { IncompleteProfileError, makeProfile } from './profile';
 import { RunClock } from './run-clock';
 import { RunSession } from './session';
 import { buildRouteGeometry } from './track';
@@ -42,7 +43,8 @@ export function computeRunProfile(
  *    yields the run's own time profile (measured by the matcher exactly as any later run will be);
  * 3. a second replay against that profile, so the stored summary (splits, comparisons ≈ 0) describes
  *    the run relative to itself. The profile does not depend on the reference, so both passes agree.
- * Throws a RangeError when the recording covers less than MIN_ROUTE_LENGTH.
+ * Throws a RangeError whose message is for the runner (the app shows it as is) when the recording can't
+ * become a route: it covers less than MIN_ROUTE_LENGTH, or its replay can't follow it to the end.
  */
 export function buildRouteFromRecording(
   events: readonly SessionEvent[],
@@ -56,17 +58,24 @@ export function buildRouteFromRecording(
 } {
   const geometry = buildRouteGeometry(activeFixes(events));
   if (geometry.points.length < 2 || !(geometry.length >= MIN_ROUTE_LENGTH)) {
-    throw new RangeError(
-      `buildRouteFromRecording: the recording covers ${Math.round(geometry.length)} m; a route needs at least ${MIN_ROUTE_LENGTH} m`,
-    );
+    throw new RangeError(`This recording covers ${Math.round(geometry.length)} m. A route needs at least ${MIN_ROUTE_LENGTH} m.`);
   }
   const climbs = detectClimbs(geometry.points);
   const placeholder: TimeProfile = { d: [0, geometry.length], t: [0, geometry.length / PLACEHOLDER_SPEED] };
   const own = computeRunProfile(geometry, climbs, placeholder, events, opts).route;
   if (!own) throw new Error('buildRouteFromRecording: route replay produced no route summary');
   // A recording ends at its own route end, so the replay completes; if the matcher stopped just short,
-  // makeProfile extrapolates the last ≤ 30 m (or throws IncompleteProfileError).
-  const profile = own.completed ? own.profile : makeProfile(own.profile.d, own.profile.t, geometry.length);
+  // makeProfile extrapolates the last ≤ 30 m. Further short (IncompleteProfileError), it can't be a route.
+  let profile: TimeProfile;
+  try {
+    profile = own.completed ? own.profile : makeProfile(own.profile.d, own.profile.t, geometry.length);
+  } catch (e) {
+    if (!(e instanceof IncompleteProfileError)) throw e;
+    throw new RangeError(
+      `Only the first ${formatDistance(e.lastD)} of this ${formatDistance(e.length)} recording could be followed, so it can't be saved as a route.`,
+      { cause: e },
+    );
+  }
   const summary = computeRunProfile(geometry, climbs, profile, events, opts);
   return { geometry, climbs, profile, summary };
 }

@@ -6,10 +6,12 @@
  * Algorithm (per accepted fix; s = matched progress m, v = progress speed m/s):
  * 1. σ = clamp(hAcc ?? 20, 5, 50) m. The fix is projected to local planar metres (equirectangular around
  *    the first route point); route points are projected once in the constructor.
- * 2. Search window along progress [lo, hi]: while acquiring, [0, startWindow] (acquisition happens only
- *    near the start); otherwise lo = s − backTolerance, hi = s + maxSpeed·dtWall + 2σ + 20, where dtWall
- *    is wall seconds since the last on-route fix, so GPS gaps, pauses and detours widen it. The window is
- *    what keeps loops, figure-eights and out-and-backs on the right occurrence of a repeated position.
+ * 2. Search window along progress [lo, hi]: while acquiring, [0, min(startWindow, length −
+ *    finishTolerance − 2σ)] (acquisition happens only near the start, and never in the finish region,
+ *    which on a loop shorter than ≈ 300 m is near the start too); otherwise lo = s − backTolerance,
+ *    hi = s + maxSpeed·dtWall + 2σ + 20, where dtWall is wall seconds since the last on-route fix, so GPS
+ *    gaps, pauses and detours widen it. The window is what keeps loops, figure-eights and out-and-backs
+ *    on the right occurrence of a repeated position.
  * 3. Each route segment overlapping the window (clipped to it) gives one candidate: the fix's closest
  *    point on it, with progress d_c, offset (fix → candidate, m) and the segment bearing.
  * 4. Candidate cost = (offset/σ)² + ((d_c − predicted)/(σ + 15 + 0.5·v·dtRun))² + heading, where
@@ -17,9 +19,15 @@
  *    heading = 2·(angleDiff(course, bearing_c)/90)² when the fix has speed ≥ 1.5 m/s and a course, else 0.
  *    While acquiring there is no previous match to predict from, so the progress term is omitted (with
  *    predicted = 0 it would drag acquisition toward the route start). The cheapest candidate wins.
- * 5. If its offset > max(offRouteDistance, 2.5σ) the fix is off route: an off-route timer starts and,
- *    after offRouteConfirmSec of consecutive off-route fixes, the state becomes 'offRoute' ('acquiring'
- *    stays 'acquiring'). s never changes on an off-route fix.
+ * 5. If its offset > limit = max(offRouteDistance, 2.5σ) the fix is off route: an off-route timer starts
+ *    and, after offRouteConfirmSec of consecutive off-route fixes, the state becomes 'offRoute'
+ *    ('acquiring' stays 'acquiring'). s never changes on an off-route fix. Except when re-acquiring
+ *    (after 'offRoute', 'lost' or resetMotion): there the speed estimate is ≈ 0 (it decays as the runner
+ *    leaves the route; resetMotion clears it), so predicted = s and the progress term pulls the cheapest
+ *    candidate back toward the old position, off a runner who rejoins far ahead (a long detour, a late
+ *    Resume): by Δ·σ²/(σ² + (σ + 15)²), 41 m for Δ = 300 m at σ = 10. So the window is searched again
+ *    among candidates within the limit only, with the same cost (the progress term still picks the
+ *    occurrence nearest the old position); if there is one, it is the match.
  * 6. Otherwise the fix is on route and s, v follow an alpha-beta filter (Benedict–Bordner gains):
  *    r = d_best − predicted; α = 0.5 (σ ≤ 10), 0.3 (σ ≤ 25), else 0.15; β = α²/(2 − α);
  *    v += β·r/dtRun (when dtRun > 0), clamped to [0, maxSpeed]; s = max(s_prev, predicted + α·r) clamped
@@ -140,15 +148,23 @@ export class RouteMatcher {
     const lo = this.acquired ? clamp(this.s - o.backTolerance, 0, this.length) : 0;
     const hi = this.acquired
       ? clamp(this.s + o.maxSpeed * dtWall + 2 * sigma + WINDOW_PAD, lo, this.length)
-      : clamp(o.startWindow, 0, this.length);
+      : clamp(Math.min(o.startWindow, this.length - o.finishTolerance - 2 * sigma), 0, this.length);
     const course =
       fix.course !== null && fix.course >= 0 && fix.speed !== null && fix.speed >= HEADING_MIN_SPEED ? fix.course : null;
     // along-route tolerance of the progress term, m (infinite = no progress term while acquiring)
     const alongScale = this.acquired ? sigma + ALONG_PAD + 0.5 * this.v * dtRun : Infinity;
-    const best = this.search(this.proj.toXY(fix), lo, hi, sigma, predicted, alongScale, course);
+    const limit = Math.max(o.offRouteDistance, OFF_ROUTE_SIGMAS * sigma);
+    const reacquiring = this.state !== 'onRoute' || this.reacquire;
+    const p = this.proj.toXY(fix);
+    let best = this.search(p, lo, hi, sigma, predicted, alongScale, course, Infinity);
+    if (this.acquired && reacquiring && best.offset > limit) {
+      // step 5: the progress term may have pulled the cheapest candidate off the runner; retry on route only
+      const near = this.search(p, lo, hi, sigma, predicted, alongScale, course, limit);
+      if (near.offset <= limit) best = near;
+    }
     this.offset = best.offset;
 
-    if (best.offset > Math.max(o.offRouteDistance, OFF_ROUTE_SIGMAS * sigma)) {
+    if (best.offset > limit) {
       this.offRouteSinceMs ??= fix.t;
       if (!this.acquired) this.state = 'acquiring';
       else if ((fix.t - this.offRouteSinceMs) / 1000 >= o.offRouteConfirmSec) this.state = 'offRoute';
@@ -157,7 +173,6 @@ export class RouteMatcher {
 
     this.offRouteSinceMs = null;
     const r = best.d - predicted;
-    const reacquiring = this.state !== 'onRoute' || this.reacquire;
     if (!this.acquired || (reacquiring && Math.abs(r) > RESEED_RESIDUAL)) {
       this.s = clamp(Math.max(this.s, best.d), 0, this.length);
       this.v = clamp(fix.speed ?? 0, 0, o.maxSpeed); // negative speed = unavailable → 0
@@ -204,7 +219,10 @@ export class RouteMatcher {
     if (this.acquired) this.reacquire = true;
   }
 
-  /** Cheapest candidate over the segments overlapping [lo, hi] (see header, steps 3–4). */
+  /**
+   * Cheapest candidate over the segments overlapping [lo, hi] (see header, steps 3–4), among those within
+   * `maxOffset` m of the fix; offset Infinity when there is none.
+   */
   private search(
     p: XY,
     lo: number,
@@ -213,6 +231,7 @@ export class RouteMatcher {
     predicted: number,
     alongScale: number,
     course: number | null,
+    maxOffset: number,
   ): Candidate {
     const { d, xy, segDx, segDy } = this;
     let bestD = lo;
@@ -231,6 +250,7 @@ export class RouteMatcher {
       const ex = p.x - (xy[i].x + f * dx);
       const ey = p.y - (xy[i].y + f * dy);
       const offset = Math.sqrt(ex * ex + ey * ey);
+      if (offset > maxOffset) continue;
       const dc = d[i] + f * span;
       let cost = (offset / sigma) ** 2 + ((dc - predicted) / alongScale) ** 2;
       if (course !== null) cost += HEADING_WEIGHT * (angleDiff(course, this.segBearing[i]) / 90) ** 2;

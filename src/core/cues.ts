@@ -40,12 +40,13 @@ const AT_RISK_GAP_SEC = 120;
 /**
  * Decides which audio/haptic cues a new snapshot deserves, sparingly. Call `evaluate` with each snapshot;
  * it remembers what was announced. Nothing fires while idle or paused (state is left as it was).
- * - checkpoint: each new split, "250 metres. 12 seconds ahead." (cumulative difference), ≥ 20 s apart;
+ * - checkpoint: each new split, "250 metres. 12 seconds ahead." (cumulative difference to the primary
+ *   comparison, the one on screen), ≥ 20 s apart;
  * - statusChange: the primary comparison crosses to the other side by ≥ thresholdSec while reliable,
  *   then a cooldown; the first side reached is noted silently, and a checkpoint cue counts as an update;
  * - hillAhead: once per climb, within 150 m of its start;
  * - offRoute / backOnRoute, gpsLost: once per transition (gpsLost only after GPS was seen);
- * - targetAtRisk: at most once per 120 s; routeComplete: once, replacing the final checkpoint cue, and
+ * - targetAtRisk: with statusChanges, at most once per 120 s; routeComplete: once, replacing the final checkpoint cue, and
  *   saying when the finish beats the route's previous best;
  * - kilometre (recording a new route, which has no checkpoints): each whole kilometre with its split.
  */
@@ -170,11 +171,9 @@ export class CueEngine {
     if (!this.checkpoints) return false;
     if (this.lastCheckpointCueSec !== null && s.runSec - this.lastCheckpointCueSec < CHECKPOINT_GAP_SEC) return false;
     this.lastCheckpointCueSec = s.runSec;
-    cues.push({
-      kind: 'checkpoint',
-      text: `${spokenDistance(split.d)}. ${sentence(spokenDelta(split.cumulativeDiff))}`,
-      haptic: 'light',
-    });
+    // cumulativeDiff is to the target (the ghost when there is one, else the reference)
+    const diff = s.route?.primary === 'baseline' ? split.referenceElapsed - split.actualElapsed : split.cumulativeDiff;
+    cues.push({ kind: 'checkpoint', text: `${spokenDistance(split.d)}. ${sentence(spokenDelta(diff))}`, haptic: 'light' });
     return true;
   }
 
@@ -199,7 +198,8 @@ export class CueEngine {
   }
 
   private atRisk(s: LiveSnapshot, cues: Cue[]): void {
-    if (s.route?.required?.status !== 'atRisk') return;
+    // part of Settings' Ahead and Behind ("…and when your target is at risk")
+    if (!this.statusChanges || s.route?.required?.status !== 'atRisk') return;
     if (this.lastRiskCueSec !== null && s.runSec - this.lastRiskCueSec < AT_RISK_GAP_SEC) return;
     this.lastRiskCueSec = s.runSec;
     cues.push({ kind: 'targetAtRisk', text: 'Target at risk.', haptic: 'warning' });

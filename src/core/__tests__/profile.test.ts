@@ -7,6 +7,7 @@ import {
   makeProfile,
   resolveTargetFinish,
   scaleProfile,
+  targetFinishOrNull,
   timeAt,
 } from '../profile';
 import { makeRoute, twoHills } from '../sim/routes';
@@ -112,6 +113,14 @@ describe('resolveTargetFinish', () => {
   it('rejects a target that is not a positive time', () => {
     expect(() => resolveTargetFinish(1800, { kind: 'improvementSeconds', seconds: 1800 })).toThrow(RangeError);
     expect(() => resolveTargetFinish(1800, { kind: 'finishTime', seconds: Number.NaN })).toThrow(RangeError);
+  });
+
+  it('targetFinishOrNull: the same time, or null instead of a RangeError', () => {
+    expect(targetFinishOrNull(1800, { kind: 'improvementSeconds', seconds: 30 })).toBe(1770);
+    // 30 minutes faster, saved against a slower run, measured from a 25-minute one
+    expect(targetFinishOrNull(1500, { kind: 'improvementSeconds', seconds: 1800 })).toBeNull();
+    expect(targetFinishOrNull(1800, { kind: 'improvementPercent', percent: 100 })).toBeNull();
+    expect(targetFinishOrNull(1800, { kind: 'finishTime', seconds: Number.NaN })).toBeNull();
   });
 });
 

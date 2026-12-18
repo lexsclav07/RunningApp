@@ -22,19 +22,20 @@ export interface ActivitySummary {
   allTime: { runs: number; distance: number; runSec: number };
 }
 
-/** Local midnight on the Monday of the week containing `t` (weeks run Monday–Sunday, as ISO 8601). */
+/**
+ * Local midnight on the Monday of the week containing `t` (weeks run Monday–Sunday, as ISO 8601). Built
+ * from the Monday's calendar date, so every day of a week gives the same key, also where a clock change
+ * skips midnight on one of them (Chile, Egypt…): moving to midnight on that day first would land at 01:00.
+ */
 export function startOfWeek(t: number): number {
   const d = new Date(t);
-  d.setHours(0, 0, 0, 0);
-  d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-  return d.getTime();
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - ((d.getDay() + 6) % 7)).getTime();
 }
 
 /** The Monday `n` weeks after (n < 0: before) the week starting at `weekStart`, by calendar (DST-safe). */
 function addWeeks(weekStart: number, n: number): number {
   const d = new Date(weekStart);
-  d.setDate(d.getDate() + 7 * n);
-  return d.getTime();
+  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7 * n).getTime();
 }
 
 /**

@@ -167,3 +167,17 @@ export function resolveTargetFinish(referenceFinishSec: number, spec: TargetSpec
   if (!(target > 0) || !Number.isFinite(target)) throw new RangeError('resolveTargetFinish: target must be a positive time');
   return target;
 }
+
+/**
+ * resolveTargetFinish, or null when the spec gives no positive time against this run: a route's target is
+ * saved once and measured from whichever run is raced, and a restored backup's may be any number. Screens
+ * and the run start treat that as no target rather than failing.
+ */
+export function targetFinishOrNull(referenceFinishSec: number, spec: TargetSpec): number | null {
+  try {
+    return resolveTargetFinish(referenceFinishSec, spec);
+  } catch (e) {
+    if (e instanceof RangeError) return null;
+    throw e;
+  }
+}

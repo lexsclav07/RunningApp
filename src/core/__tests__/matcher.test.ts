@@ -167,12 +167,12 @@ function hairpinScenario(noise: number, seed: number): Tracking {
 }
 
 /**
- * #11: on a 2 km route due north, the runner leaves at 800 m, runs `away` m sideways, 150 m parallel to
- * the route, and comes back at 950 m.
+ * #11: on a 2 km route due north, the runner leaves at 800 m, runs `away` m sideways, `parallel` m (150 by
+ * default) parallel to the route, and comes back at 800 + parallel m.
  */
-function detourScenario(noise: number, seed: number, away: number) {
+function detourScenario(noise: number, seed: number, away: number, parallel = 150) {
   const A = 800;
-  const B = 950;
+  const B = A + parallel;
   const route = geometryOf(makeRoute('straight', { length: 2000 }));
   const path = polyline([
     { x: 0, y: 0 },
@@ -208,6 +208,7 @@ function detourScenario(noise: number, seed: number, away: number) {
     allOnAfterRejoin: afterRejoin.every((s) => s.r.state === 'onRoute'),
     errAfterRejoin: Math.max(...afterRejoin.filter((s) => s.fix).map((s) => Math.abs(s.r.progress - s.truth))),
     onRouteBefore: samples.filter((s) => s.sec < leftAt - 15).every((s) => s.r.state === 'onRoute'),
+    finished: samples[samples.length - 1].r.atFinish,
     tracking: tracking(samples),
   };
 }
@@ -314,6 +315,19 @@ describe('RouteMatcher basics', () => {
     expect(r.state).toBe('onRoute');
     expect(r.progress).toBeCloseTo(300, 0);
     expect(new RouteMatcher(straight).update(fixAt(0, 300), 0).state).toBe('acquiring');
+  });
+
+  it('a loop shorter than the start window is not finished at the start line (its end is there too)', () => {
+    for (const length of [105, 120, 150]) {
+      for (const noise of [3, 10 / 1.5]) {
+        for (const seed of [1, 2, 3, 4, 5, 6, 7, 8]) {
+          const { samples } = runOnRoute(makeRoute('loop', { length }), { noise, seed });
+          const firstFinish = samples.find((s) => s.r.atFinish);
+          expect(firstFinish).toBeDefined();
+          expect(firstFinish!.truth).toBeGreaterThan(length / 2);
+        }
+      }
+    }
   });
 
   it('a stationary runner (5 min stop, 8 m noise) does not accumulate progress', () => {
@@ -475,6 +489,84 @@ describe('spec acceptance (5 m noise, 1 Hz, seeded)', () => {
       expect(t.maxErr).toBeLessThanOrEqual(15);
       expect(t.decreases).toBe(0);
       expect(t.worstStepExcess).toBeLessThanOrEqual(0);
+    }
+  });
+});
+
+/**
+ * Re-acquiring far from the last match. After a detour or a late Resume the speed estimate is 0 (it decays
+ * while the runner leaves the route, and resetMotion clears it), so the progress term centres on the old
+ * position; with σ = 10 m its pull alone used to leave every candidate beyond the off-route limit once the
+ * runner was ≈ 250 m further on, and the route was lost for the rest of the run.
+ */
+describe('re-acquisition far from the last match (reported accuracy 10 m)', () => {
+  const NOISE = 10 / 1.5; // simulateRun reports hAcc = 1.5 × noise = 10 m, ordinary in town
+
+  it.each([60, 100])('a 300 m detour %i m beside the route: back on route within 5 s of rejoining, tracks to the finish', (away) => {
+    for (const seed of SEEDS) {
+      const r = detourScenario(NOISE, seed, away, 300);
+      expect(r.firstOffAt).not.toBeNull();
+      expect(new Set(r.frozen).size).toBe(1);
+      expect(r.onAgainAt).not.toBeNull();
+      expect(r.onAgainAt!).toBeLessThanOrEqual(r.rejoinedAt + 5);
+      expect(r.allOnAfterRejoin).toBe(true);
+      expect(r.errAfterRejoin).toBeLessThanOrEqual(3 * NOISE);
+      expect(r.tracking.decreases).toBe(0);
+      expect(r.finished).toBe(true);
+    }
+  });
+
+  it('Resume tapped 100 s (300 m) after setting off again: picked up within 3 fixes, tracks to the finish', () => {
+    const route = makeRoute('straight', { length: 2000 });
+    for (const seed of SEEDS) {
+      // standing at a crossing from 300 s to 310 s; Pause tapped at 305 s, Resume only at 410 s
+      const sim = simulateRun(route, {
+        speed: constant(3),
+        startMs: START,
+        noiseM: NOISE,
+        seed,
+        stops: [{ atSec: 300, durationSec: 10 }],
+      });
+      const m = new RouteMatcher(geometryOf(route));
+      const paused = (sec: number) => sec > 305 && sec < 410;
+      const runSec = (sec: number) => (sec <= 305 ? sec : sec < 410 ? 305 : sec - 105);
+      const samples = drive(m, sim.fixes, sim.truthAtSec, runSec, paused, (sec) => {
+        if (sec === 410) m.resetMotion();
+      });
+      const after = samples.filter((s) => s.fix && s.sec >= 410);
+      expect(after[0].truth).toBeGreaterThan(900); // 300 m beyond the last match
+      expect(after[2].r.state).toBe('onRoute');
+      expect(Math.abs(after[2].r.progress - after[2].truth)).toBeLessThanOrEqual(3 * NOISE);
+      const t = tracking(samples, (s) => !paused(s.sec) && (s.sec < 410 || s.sec >= 412));
+      expect(t.maxErr).toBeLessThanOrEqual(3 * NOISE);
+      expect(t.decreases).toBe(0);
+      expect(samples[samples.length - 1].r.atFinish).toBe(true);
+    }
+  });
+
+  it('after a 10 min pause standing still on a 5-lap track, Resume keeps the lap (no jump to a later one)', () => {
+    const lap = makeRoute('loop', { length: 400 });
+    const laps = [...lap, ...lap.slice(1), ...lap.slice(1), ...lap.slice(1), ...lap.slice(1)];
+    for (const seed of SEEDS) {
+      for (const hAcc of [5, 10]) {
+        // stands from 300 s (lap 3) for 600 s, paused throughout; resumes and runs on
+        const sim = simulateRun(laps, {
+          speed: constant(3),
+          startMs: START,
+          noiseM: hAcc / 1.5,
+          seed,
+          stops: [{ atSec: 300, durationSec: 600 }],
+        });
+        const m = new RouteMatcher(geometryOf(laps));
+        const paused = (sec: number) => sec > 301 && sec < 900;
+        const runSec = (sec: number) => (sec <= 301 ? sec : sec < 900 ? 301 : sec - 599);
+        const samples = drive(m, sim.fixes, sim.truthAtSec, runSec, paused, (sec) => {
+          if (sec === 900) m.resetMotion();
+        });
+        const t = tracking(samples, (s) => !paused(s.sec));
+        expect(t.maxErr).toBeLessThanOrEqual(Math.max(20, 3 * (hAcc / 1.5)));
+        expect(t.decreases).toBe(0);
+      }
     }
   });
 });

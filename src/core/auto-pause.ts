@@ -4,20 +4,30 @@ export const AUTO_PAUSE_STOP_SPEED = 0.7;
 export const AUTO_PAUSE_CONFIRM_SEC = 2;
 /** At or above this speed (m/s) an auto-paused run resumes (hysteresis against GPS speed jitter). */
 export const AUTO_PAUSE_RESUME_SPEED = 1.2;
+/**
+ * Consecutive fixes at ≥ AUTO_PAUSE_STOP_SPEED that also resume it: a slow walk (a steep climb after a
+ * stop) is below AUTO_PAUSE_RESUME_SPEED; one or two such fixes can be Doppler jitter while standing.
+ */
+export const AUTO_PAUSE_WALK_FIXES = 3;
 
 export type AutoPauseTransition = 'paused' | 'resumed' | null;
 
 /**
  * Detects stops (traffic lights, crossings) from the GPS Doppler speed of active fixes and accounts the
  * stopped time so the run clock can leave it out. The clock pauses from the fix that confirms a stop
- * (≈ 2 s after slowing) and resumes from the last stopped fix when the runner moves again, so run time
- * never goes backwards and the confirmation seconds still count. Fixes without a speed change nothing.
+ * (≈ 2 s after slowing) and resumes from the last stopped fix when the runner moves again: one fix at
+ * ≥ AUTO_PAUSE_RESUME_SPEED, or AUTO_PAUSE_WALK_FIXES in a row at ≥ AUTO_PAUSE_STOP_SPEED (walking), so
+ * run time never goes backwards and the confirmation and walking seconds still count. Fixes without a
+ * speed change nothing.
  * Deterministic: the same fixes give the same spans, so replays reproduce live runs exactly.
  */
 export class AutoPause {
   private state: 'moving' | 'pending' | 'stopped' = 'moving';
   private pendingSince: number | null = null;
   private stoppedAt: number | null = null;
+  /** While stopped: walking fixes in a row, and the last fix before them (where the stop would end). */
+  private walkFixes = 0;
+  private walkFrom: number | null = null;
   private lastFixT: number | null = null;
   private readonly spans: { start: number; end: number }[] = [];
 
@@ -50,11 +60,20 @@ export class AutoPause {
           return 'paused';
         }
         return null;
-      case 'stopped':
-        if (speed < AUTO_PAUSE_RESUME_SPEED) return null;
-        // the stop ends at the last stopped fix; the interval to this fix (setting off) counts as running
-        this.close(Math.max(this.stoppedAt as number, prevT ?? (this.stoppedAt as number)));
+      case 'stopped': {
+        // the stop ends at the last stopped fix; the interval from it (setting off) counts as running
+        const lastStopped = Math.max(this.stoppedAt as number, prevT ?? (this.stoppedAt as number));
+        if (speed < AUTO_PAUSE_STOP_SPEED) {
+          this.walkFixes = 0;
+          this.walkFrom = null;
+          return null;
+        }
+        if (this.walkFixes === 0) this.walkFrom = lastStopped;
+        this.walkFixes++;
+        if (speed < AUTO_PAUSE_RESUME_SPEED && this.walkFixes < AUTO_PAUSE_WALK_FIXES) return null;
+        this.close(this.walkFrom as number);
         return 'resumed';
+      }
     }
   }
 
@@ -85,6 +104,8 @@ export class AutoPause {
     this.spans.push({ start, end });
     this.stoppedAt = null;
     this.pendingSince = null;
+    this.walkFixes = 0;
+    this.walkFrom = null;
     this.state = 'moving';
   }
 }

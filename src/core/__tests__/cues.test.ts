@@ -1,6 +1,12 @@
 /** @jest-environment node */
 import { describe, expect, it } from '@jest/globals';
 import { CueEngine, type Cue } from '../cues';
+import { finishTime } from '../profile';
+import { buildRouteFromRecording } from '../route-builder';
+import { RunSession } from '../session';
+import { toEvents } from '../sim/events';
+import { makeRoute } from '../sim/routes';
+import { simulateRun } from '../sim/trace';
 import type { Climb, LiveSnapshot, MatchState, RequiredPace, SplitResult } from '../types';
 
 type Route = NonNullable<LiveSnapshot['route']>;
@@ -97,6 +103,37 @@ describe('CueEngine checkpoints', () => {
     expect(kinds(e.evaluate(snap({ runSec: 30, lastSplit: split(0, 100, 3) })))).toEqual(['checkpoint']);
     expect(e.evaluate(snap({ runSec: 45, lastSplit: split(1, 200, 3) }))).toEqual([]);
     expect(kinds(e.evaluate(snap({ runSec: 60, lastSplit: split(2, 300, 3) })))).toEqual(['checkpoint']);
+  });
+
+  it('speaks the gap to the comparison on screen: the reference when it leads, else the ghost', () => {
+    // the ghost is 30 s faster than the reference by 1.5 km: 8 s ahead of the reference, 22 s behind the ghost
+    const sp: SplitResult = { ...split(5, 1500, -22), targetElapsed: 420, referenceElapsed: 450, actualElapsed: 442 };
+    const lead = (primary: Route['primary']) => new CueEngine().evaluate(snap({ runSec: 442, adv: 8, primary, lastSplit: sp }));
+    expect(lead('baseline')).toEqual([{ kind: 'checkpoint', text: '1.5 kilometres. 8 seconds ahead.', haptic: 'light' }]);
+    expect(lead('ghost')[0].text).toBe('1.5 kilometres. 22 seconds behind.');
+  });
+
+  it('with Lead with Reference, spoken splits follow the reference, not the ghost', () => {
+    const shape = makeRoute('straight', { length: 2000 });
+    const ref = buildRouteFromRecording(toEvents(simulateRun(shape, { speed: () => 3, startMs: 0, noiseM: 3, seed: 5 }).fixes));
+    const fixes = simulateRun(shape, { speed: () => 3.05, startMs: 9_000_000, noiseM: 3, seed: 6 }).fixes;
+    const targetFinishSec = finishTime(ref.profile) - 30;
+    const route = { geometry: ref.geometry, climbs: ref.climbs };
+    const s = new RunSession({ mode: 'route', route, reference: ref.profile, targetFinishSec, primary: 'baseline' });
+    const e = new CueEngine();
+    const heard: { text: string; reference: number; ghost: number }[] = [];
+    for (const ev of toEvents(fixes)) {
+      s.apply(ev);
+      const now = s.snapshot();
+      for (const c of e.evaluate(now)) {
+        if (c.kind === 'checkpoint') heard.push({ text: c.text, reference: now.route!.baseline!.advantage, ghost: now.route!.ghost!.advantage });
+      }
+    }
+    expect(heard.length).toBeGreaterThan(3);
+    for (const h of heard.filter((x) => Math.abs(x.reference) >= 2)) {
+      expect(h.ghost).toBeLessThan(0); // behind the ghost all along…
+      expect(h.text).toMatch(h.reference > 0 ? / ahead\.$/ : / behind\.$/); // …but the voice follows the reference
+    }
   });
 
   it('can be switched off', () => {
@@ -212,6 +249,13 @@ describe('CueEngine route and GPS events', () => {
     expect(kinds(e.evaluate(snap({ runSec: 220, required: atRisk })))).toEqual(['targetAtRisk']);
     const ok: RequiredPace = { status: 'ok', secPerKm: 300, remainingSec: 300, remainingM: 1000 };
     expect(e.evaluate(snap({ runSec: 400, required: ok }))).toEqual([]);
+  });
+
+  it('target at risk is part of Ahead and Behind: off with statusChanges', () => {
+    const atRisk: RequiredPace = { status: 'atRisk', secPerKm: null, remainingSec: 100, remainingM: 900 };
+    const e = new CueEngine({ statusChanges: false });
+    expect(e.evaluate(snap({ runSec: 100, required: atRisk }))).toEqual([]);
+    expect(e.evaluate(snap({ runSec: 400, required: atRisk }))).toEqual([]);
   });
 
   it('route complete fires once and replaces the final checkpoint cue', () => {

@@ -58,6 +58,22 @@ describe('ClimbTracker', () => {
     expect(t.results()).toEqual([]);
   });
 
+  it('times a climb from the route start, from run time 0 like the time profile', () => {
+    const t = new ClimbTracker([climb(0, 300), climb(4, 200), climb(10, 400)], [120, null, null]);
+    // first matched sample 4 m in at 2 s: climbs starting at or before it are entered on the way from (0, 0)
+    expect(t.update(4, 2, 4, 2)).toEqual([]);
+    t.update(4, 2, 150, 60); // crosses the third climb's start at 10 m
+    const done = t.update(150, 60, 400, 160);
+    expect(done.map((r) => r.index)).toEqual([0, 1, 2]);
+    expect(done[0]).toMatchObject({ sec: 120, bestSec: 120, isBest: false }); // 0 s → 300 m at 60 + 150/250·100 s
+    expect(done[1].sec).toBeCloseTo(78, 6); // 2 s → 200 m at 80 s
+    expect(done[2].sec).toBeCloseTo(160 - (2 + (6 / 146) * 58), 6); // crossed 10 m in the second step
+    // a first sample at progress 0 enters a climb from 0 at 0 s
+    const z = new ClimbTracker([climb(0, 100)]);
+    z.update(0, 0, 0, 0);
+    expect(z.update(0, 0, 100, 40)).toMatchObject([{ index: 0, sec: 40 }]);
+  });
+
   it('times several climbs crossed in one step (after a GPS gap)', () => {
     const t = new ClimbTracker([climb(100, 200), climb(300, 400)], [null, null]);
     t.update(0, 0, 0, 0);
@@ -101,6 +117,23 @@ describe('hill segment bests end-to-end', () => {
     expect(heard.find((h) => h.startsWith('climbBest'))).toMatch(/^climbBest:Best on this hill\. 1 minute \d+ seconds?, \d+ seconds? faster\.$/);
     expect(sawHillBest).toBe(true);
     expect(heard.filter((h) => h.startsWith('hillAhead')).every((h) => / Best \d/.test(h))).toBe(true);
+  });
+
+  it('a hill from the very start of the route is timed in the run, as History times it', () => {
+    const uphill = makeRoute('straight', { length: 1500, elevation: (d) => Math.min(d, 300) * 0.08 });
+    const speed = (fast: number) => (_d: number, g: number) => (g > 0.03 ? fast : 3.2);
+    const rec = buildRouteFromRecording(toEvents(simulateRun(uphill, { speed: speed(2.2), startMs: 0, seed: 7 }).fixes));
+    expect(rec.climbs).toHaveLength(1);
+    expect(rec.climbs[0].startD).toBe(0);
+    const best = climbBests([rec.profile], rec.climbs);
+    for (const seed of [1, 2, 3, 4]) {
+      const fixes = simulateRun(uphill, { speed: speed(2.6), startMs: 9_000_000, seed }).fixes;
+      const route = { geometry: rec.geometry, climbs: rec.climbs };
+      const sum = RunSession.replay({ mode: 'route', route, reference: rec.profile, climbBests: best }, toEvents(fixes)).summary();
+      const timed = sum.route!.climbs?.[0];
+      expect(timed).toMatchObject({ index: 0, isBest: true });
+      expect(timed!.sec).toBeCloseTo(climbTimes(sum.route!.profile, rec.climbs)[0]!, 6);
+    }
   });
 
   it('without earlier bests (first run on a route) nothing is announced as a best', () => {
