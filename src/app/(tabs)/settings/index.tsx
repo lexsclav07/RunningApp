@@ -4,9 +4,9 @@ import { useCallback, useState } from 'react';
 import { Alert, StyleSheet, Switch, View } from 'react-native';
 
 import type { PrimaryComparison } from '@/core';
-import { importBackup, parseBackup, type BackupV1, type Settings } from '@/data';
+import { importBackup, type BackupV1, type Settings } from '@/data';
 import { hasSampleData, removeSampleData, seedSampleData } from '@/dev/sample-data';
-import { pickBackupText } from '@/services/backup-file';
+import { pickBackup } from '@/services/backup-file';
 import { shareBackup } from '@/services/export';
 import { getPermissionState, openAppSettings, type PermissionLevel } from '@/services/location';
 import { useDb, useMutation, useQuery, useSettings } from '@/state/data-store';
@@ -51,6 +51,8 @@ export default function SettingsScreen() {
     setBusy(true);
     try {
       await mutate((d) => (sample ? removeSampleData(d) : seedSampleData(d).then(() => undefined)));
+    } catch (e) {
+      Alert.alert(sample ? 'Could Not Remove Sample Data' : 'Could Not Load Sample Data', e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
     }
@@ -59,9 +61,9 @@ export default function SettingsScreen() {
   const restore = async () => {
     let backup: BackupV1;
     try {
-      const text = await pickBackupText();
-      if (text === null) return;
-      backup = parseBackup(text);
+      const picked = await pickBackup();
+      if (picked === null) return;
+      backup = picked;
     } catch (e) {
       Alert.alert('Can’t Restore This File', e instanceof Error ? e.message : String(e));
       return;
@@ -95,14 +97,21 @@ export default function SettingsScreen() {
 
   return (
     <Screen>
-      <ListSection header="Feedback" footer="Spoken cues reach you with the phone locked; iOS plays no haptics while the app is in the background.">
+      <ListSection header="Feedback" footer="iOS plays no haptics while the app is in the background.">
         <ListRow title="Haptics" accessory={toggle('haptics', 'Haptics')} />
         <ListRow title="Spoken Cues" accessory={toggle('audioCues', 'Spoken cues')} />
       </ListSection>
 
-      <ListSection header="Announce" footer="Choose what you hear and feel during a run. Route complete, off route and GPS warnings are always given.">
+      <ListSection
+        header="Announce"
+        footer="Choose what you hear and feel during a run. Route complete, off route and GPS warnings are always given, and so are Paused and Resumed when auto-pause stops the clock."
+      >
         <ListRow title="Split Times" subtitle="Checkpoints, and each kilometre of a new route" accessory={toggle('cueSplits', 'Announce split times')} />
-        <ListRow title="Ahead and Behind" subtitle="When you pass or drop behind" accessory={toggle('cueStatusChanges', 'Announce ahead and behind changes')} />
+        <ListRow
+          title="Ahead and Behind"
+          subtitle="When you pass or drop behind, and when your target is at risk"
+          accessory={toggle('cueStatusChanges', 'Announce ahead and behind changes')}
+        />
         <ListRow title="Hills" subtitle="Climbs ahead and hill bests" accessory={toggle('cueHills', 'Announce hills')} />
         <ListRow
           title="Announce Changes Over"
@@ -112,7 +121,7 @@ export default function SettingsScreen() {
           accessibilityHint="Cycles through 3, 5, 10 and 15 seconds"
         />
         <ListRow
-          title="Minimum Gap Between Cues"
+          title="Minimum Gap Between Changes"
           value={`${settings.cueCooldownSec} s`}
           numericValue
           onPress={() => void save({ cueCooldownSec: next(COOLDOWNS, settings.cueCooldownSec) })}
@@ -122,7 +131,7 @@ export default function SettingsScreen() {
 
       <ListSection
         header="Run Clock"
-        footer="The countdown gives you time to put your iPhone away before the clock starts. Auto-pause stops the clock about 2 seconds after you stand still (traffic lights, crossings) and restarts it when you move. Walking never pauses it. Runs recorded with auto-pause leave stops out, so compare them with runs recorded the same way."
+        footer="The countdown gives you a few seconds to get ready. Keep Ghost Pace open until Go. Auto-pause stops the clock about 2 seconds after you stand still (traffic lights, crossings) and restarts it when you move. Walking never pauses it. Runs recorded with auto-pause leave stops out, so compare them with runs recorded the same way."
       >
         <ListRow
           title="Countdown"
@@ -175,7 +184,7 @@ export default function SettingsScreen() {
 
       <ListSection
         header="Location"
-        footer="Choose Always so runs keep recording with your iPhone locked. Location is only used during runs and never leaves this device."
+        footer="Choose Always so runs keep recording with your iPhone locked. Location is used during runs, and to check GPS while the Run tab is open. It never leaves this device."
       >
         <ListRow title="Location Access" value={location} onPress={() => void openAppSettings()} />
       </ListSection>

@@ -2,11 +2,11 @@ import { router } from 'expo-router';
 import { useEffect, useEffectEvent, useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
 
-import { formatClock, formatFinish, resolveTargetFinish, type ComparisonMode, type GpsQuality } from '@/core';
+import { formatClock, formatFinish, targetFinishOrNull, type ComparisonMode, type GpsQuality } from '@/core';
 import { sampleRouteShape, startSimulatedRun } from '@/dev/sample-data';
 import { setTarget } from '@/data';
 import { RaceCard, RecordCard, ghostFooter } from '@/features/run/RaceCard';
-import { ensureRunPermissions } from '@/features/run/permissions';
+import { alwaysAskedIn, ensureRunPermissions } from '@/features/run/permissions';
 import { useWarmup } from '@/features/run/use-warmup';
 import { runController } from '@/state/controller-instance';
 import { useMutation, useRoute, useRoutes, useRunRecord, useRuns, useSettings } from '@/state/data-store';
@@ -14,11 +14,9 @@ import { opponentRunId, type Opponent } from '@/state/opponent';
 import { setPendingStart } from '@/state/pending-start';
 import type { StartRunOptions } from '@/state/run-controller';
 import { resolveStartRequest, takeStartRequest, useStartRequest, type StartRequest } from '@/state/start-link';
-import { selectRoute, useSelectedRouteId } from '@/state/selection';
+import { selectRoute, setRunMode, useRunMode, useSelectedRouteId, type RunMode } from '@/state/selection';
 import { useRun } from '@/state/use-run';
 import { Button, Icon, ListRow, ListSection, Screen, SectionHeader, SegmentedControl, Text, space, useTheme } from '@/ui';
-
-type Mode = 'route' | 'record';
 
 const GPS_TEXT: Record<GpsQuality, string> = { good: 'GPS ready', fair: 'GPS fair', poor: 'GPS weak', none: 'Searching for GPS…' };
 
@@ -26,10 +24,10 @@ export default function RunSetup() {
   const run = useRun();
   const { data: routes, error: routesError } = useRoutes();
   const selectedId = useSelectedRouteId();
-  const [mode, setMode] = useState<Mode>('route');
+  const mode = useRunMode();
   const [starting, setStarting] = useState(false);
   const mutate = useMutation();
-  const [settings] = useSettings();
+  const [settings, saveSettings] = useSettings();
   const [opponent, setOpponent] = useState<Opponent>('reference');
 
   // default to the most recently used route
@@ -42,7 +40,7 @@ export default function RunSetup() {
   const hasRoutes = (routes?.length ?? 0) > 0;
   // while the list loads there may be routes, so nothing is called the first one; if it can't be read, you can still record
   const loadingRoutes = !routes && !routesError;
-  const effectiveMode: Mode = hasRoutes || loadingRoutes ? mode : 'record';
+  const effectiveMode: RunMode = hasRoutes || loadingRoutes ? mode : 'record';
   const { data: route } = useRoute(effectiveMode === 'route' ? (selectedId ?? undefined) : undefined);
   const { data: routeRuns } = useRuns(route?.id);
   // the run to race: the reference, the best or the latest run (this run only; the saved reference stays)
@@ -53,10 +51,13 @@ export default function RunSetup() {
   // usually among the route's runs already, so the ghost's time doesn't blank out when you switch
   const reference = routeRuns?.find((r) => r.id === opponentId) ?? loaded;
   const warmup = useWarmup(run.status === 'idle');
+  // iOS offers "Always" once; after that the explanation would point to a prompt that never comes
+  const always = alwaysAskedIn(settings, saveSettings);
   const needsLocation = warmup.permission === 'denied' || warmup.permission === 'undetermined';
 
   const refFinish = reference?.finishSec ?? null;
-  const targetSec = route?.target && refFinish !== null ? resolveTargetFinish(refFinish, route.target) : null;
+  // a target that gives no time against the raced run (a damaged backup) is no target, as in the controller
+  const targetSec = route?.target && refFinish !== null ? targetFinishOrNull(refFinish, route.target) : null;
   const compare: ComparisonMode = targetSec === null ? 'baseline' : (route?.comparisonMode ?? 'both');
   // Start comes with the card that says what it starts
   const ready = effectiveMode === 'record' || !!route;
@@ -74,7 +75,7 @@ export default function RunSetup() {
         (effectiveMode === 'route' && route ? { mode: 'route' as const, routeId: route.id, opponent: racing } : { mode: 'record' as const });
       const title = link?.title ?? (effectiveMode === 'route' && route ? route.name : 'New Route');
       // permission prompts come before the countdown, never during it
-      if (!simulated && !(await ensureRunPermissions())) return;
+      if (!simulated && !(await ensureRunPermissions(always))) return;
       const points = route && effectiveMode === 'route' ? route.geometry.points : sampleRouteShape();
       const begin = async () => {
         if (simulated) await startSimulatedRun(runController, points, opts);
@@ -110,10 +111,10 @@ export default function RunSetup() {
     }
     if (target.mode === 'route') {
       selectRoute(target.routeId);
-      setMode('route');
+      setRunMode('route');
       await start(false, { opts: { mode: 'route', routeId: target.routeId }, title: target.title });
     } else {
-      setMode('record');
+      setRunMode('record');
       await start(false, { opts: { mode: 'record' }, title: target.title });
     }
   });
@@ -144,10 +145,10 @@ export default function RunSetup() {
 
       {hasRoutes ? (
         <View style={styles.segment}>
-          <SegmentedControl<Mode>
+          <SegmentedControl<RunMode>
             accessibilityLabel="Run type"
             value={effectiveMode}
-            onChange={setMode}
+            onChange={setRunMode}
             options={[
               { value: 'route', label: 'Saved Route' },
               { value: 'record', label: 'New Route' },
@@ -178,7 +179,7 @@ export default function RunSetup() {
             title="Location Access"
             subtitle="Needed to record runs"
             value={warmup.permission === 'denied' ? 'Off' : 'Not Set'}
-            onPress={() => void ensureRunPermissions()}
+            onPress={() => void ensureRunPermissions(always).then(warmup.refresh)}
           />
         </ListSection>
       ) : null}
@@ -230,7 +231,8 @@ export default function RunSetup() {
               title="Ghost Target"
               value={targetSec !== null ? formatFinish(targetSec) : 'None'}
               numericValue
-              onPress={() => router.push({ pathname: '/target', params: { routeId: route.id } })}
+              // the sheet shows the target made from the run you race, as the run will
+              onPress={() => router.push({ pathname: '/target', params: { routeId: route.id, runId: opponentId, opponent: racing } })}
             />
           </ListSection>
           {targetSec !== null ? (

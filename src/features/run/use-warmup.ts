@@ -1,5 +1,6 @@
 import { useFocusEffect } from 'expo-router';
-import { useCallback, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import { AppState } from 'react-native';
 
 import { qualityOf, type GpsQuality } from '@/core';
 import { getPermissionState, watchWarmup } from '@/services/location';
@@ -10,9 +11,19 @@ export interface Warmup {
   accuracy: number | null;
 }
 
-/** GPS readiness while the Run tab is on screen (foreground only, stops when you leave). */
-export function useWarmup(enabled: boolean): Warmup {
+/**
+ * GPS readiness while the Run tab is on screen (foreground only, stops when you leave). Location access is
+ * read again when the app comes back to the front, which is how a permission alert closing or a return from
+ * the Settings app shows (neither changes the tab's focus), and on `refresh()`.
+ */
+export function useWarmup(enabled: boolean): Warmup & { refresh: () => void } {
   const [state, setState] = useState<Warmup>({ permission: null, quality: 'none', accuracy: null });
+  const [checks, setChecks] = useState(0);
+  const refresh = useCallback(() => setChecks((n) => n + 1), []);
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => s === 'active' && refresh());
+    return () => sub.remove();
+  }, [refresh]);
   useFocusEffect(
     useCallback(() => {
       if (!enabled) return undefined;
@@ -31,7 +42,9 @@ export function useWarmup(enabled: boolean): Warmup {
         live = false;
         stop?.();
       };
-    }, [enabled]),
+      // `checks`: each refresh runs it again, after the last one's cleanup stopped its watch
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [enabled, checks]),
   );
-  return state;
+  return { ...state, refresh };
 }

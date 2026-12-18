@@ -1,6 +1,6 @@
-import { router } from 'expo-router';
+import { Stack, router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { useState, type ComponentProps } from 'react';
+import { useEffect, useState, type ComponentProps } from 'react';
 import { ActionSheetIOS, Alert, Platform, StyleSheet, View, useWindowDimensions } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
@@ -24,7 +24,7 @@ import { runController } from '@/state/controller-instance';
 import { useSettings } from '@/state/data-store';
 import { getPendingStart, setPendingStart } from '@/state/pending-start';
 import { useRun } from '@/state/use-run';
-import { ForceDark, GhostMark, Icon, Text, fonts, numeric, space, useTheme } from '@/ui';
+import { Button, EmptyState, ForceDark, GhostMark, Icon, Text, fonts, numeric, space, useTheme } from '@/ui';
 
 const HILL_RESULT_SEC = 20;
 /** Shares of a metric row, the left column being 1: room for a clock with hours, and for a split with its distance. */
@@ -85,26 +85,78 @@ export default function LiveRun() {
   const [settings] = useSettings();
   return (
     <ForceDark value={settings?.runScreenAlwaysDark ?? true}>
+      <RunStatusBar />
       <LiveRunBody settings={settings} />
     </ForceDark>
   );
 }
 
+/**
+ * Light status bar text on a dark run screen. iOS asks a full-screen modal for its own status bar style,
+ * so the screen option sets it; expo-status-bar's doesn't reach it there.
+ */
+function RunStatusBar() {
+  const { dark } = useTheme();
+  const style = dark ? 'light' : 'dark';
+  return (
+    <>
+      <Stack.Screen options={{ statusBarStyle: style }} />
+      <StatusBar style={style} />
+    </>
+  );
+}
+
+/** Opened with no run: from the Live Activity of a run that has ended, or left behind by another run screen. */
+function NoRun() {
+  const { colors } = useTheme();
+  const close = () => (router.canGoBack() ? router.back() : router.replace('/'));
+  return (
+    <View style={[styles.flex, styles.noRun, { backgroundColor: colors.background }]}>
+      <EmptyState
+        icon={<GhostMark size={56} color={colors.secondaryLabel} />}
+        title="No Run in Progress"
+        message="Start your next run from the Run tab."
+        action={<Button size="large" title="Close" onPress={close} />}
+      />
+    </View>
+  );
+}
+
 function LiveRunBody({ settings }: { settings: Settings | undefined }) {
   const run = useRun();
-  const { colors, dark } = useTheme();
+  const { colors } = useTheme();
   const { width, height } = useWindowDimensions();
   // a run waiting for its countdown (set by the Run tab just before opening this screen)
   const [pending, setPending] = useState(getPendingStart);
+  // the screen is on its way out (finish, discard, cancel), so the run ending here is no news
+  const [leaving, setLeaving] = useState(false);
+  // with no run and nothing to count down: whether there is no run to recover either
+  const [noRun, setNoRun] = useState(false);
   const s = run.snapshot;
+  const idle = run.status !== 'active' || !s;
 
-  if (run.status !== 'active' || !s) {
+  useEffect(() => {
+    if (!idle || pending || leaving) return;
+    let live = true;
+    runController.recover().then(
+      (found) => live && setNoRun(!found),
+      () => live && setNoRun(true),
+    );
+    return () => {
+      live = false;
+    };
+  }, [idle, pending, leaving]);
+
+  if (idle) {
     if (pending) {
+      // the count waits for the settings, so its first number is spoken and felt too
+      if (!settings) return <View style={[styles.flex, { backgroundColor: colors.background }]} />;
       const go = () => {
         setPendingStart(null);
         pending.begin().then(
           () => setPending(null),
           (e: unknown) => {
+            setLeaving(true);
             setPending(null);
             Alert.alert('Could Not Start', e instanceof Error ? e.message : String(e));
             router.back();
@@ -113,22 +165,21 @@ function LiveRunBody({ settings }: { settings: Settings | undefined }) {
       };
       const cancel = () => {
         setPendingStart(null);
+        setLeaving(true);
         setPending(null);
         router.back();
       };
       return (
-        <>
-          <StatusBar style={dark ? 'light' : 'dark'} />
-          <Countdown
-            seconds={pending.countdownSec}
-            title={pending.title}
-            onTick={(n) => settings && feedbackService.countdown(n, settings)}
-            onDone={go}
-            onCancel={cancel}
-          />
-        </>
+        <Countdown
+          seconds={pending.countdownSec}
+          title={pending.title}
+          onTick={(n) => feedbackService.countdown(n, settings)}
+          onDone={go}
+          onCancel={cancel}
+        />
       );
     }
+    if (noRun && !leaving) return <NoRun />;
     return <View style={[styles.flex, { backgroundColor: colors.background }]} />;
   }
 
@@ -137,15 +188,19 @@ function LiveRunBody({ settings }: { settings: Settings | undefined }) {
   const name = raceName(primary?.kind ?? 'ghost', run.targetFinishSec !== null);
   const paused = s.phase === 'paused' ? 'Paused' : s.autoPaused ? 'Auto-paused' : null;
 
+  // the controller publishes idle before these return
   const finish = async () => {
+    setLeaving(true);
     try {
       const { runId } = await runController.finish();
       router.replace({ pathname: '/summary/[runId]', params: { runId } });
     } catch (e) {
+      setLeaving(false);
       Alert.alert('Could Not Save', e instanceof Error ? e.message : String(e));
     }
   };
   const discard = async () => {
+    setLeaving(true);
     await runController.discard();
     router.dismissAll();
   };
@@ -167,7 +222,6 @@ function LiveRunBody({ settings }: { settings: Settings | undefined }) {
 
   return (
     <View style={[styles.flex, { backgroundColor: colors.background }]}>
-      <StatusBar style={dark ? 'light' : 'dark'} />
       <SafeAreaView style={styles.flex} edges={['top', 'bottom']}>
         <View style={styles.top}>
           <View style={styles.title}>
@@ -305,6 +359,7 @@ function LiveRunBody({ settings }: { settings: Settings | undefined }) {
 
 const styles = StyleSheet.create({
   flex: { flex: 1 },
+  noRun: { justifyContent: 'center' },
   top: { paddingHorizontal: space.xl, paddingTop: space.s, gap: space.xs + 2 },
   title: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', gap: space.m },
   name: { flexShrink: 1 },

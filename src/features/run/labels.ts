@@ -32,7 +32,8 @@ export function spokenAdvantage(advantage: number, name: RaceName): string {
   return `${spokenDelta(advantage)}${link} ${SPOKEN_NAME[name]}`;
 }
 
-const RACED_RUN: Record<Opponent, string> = { reference: 'reference run', best: 'best run', latest: 'last run' };
+/** The raced run as it reads in a sentence: "your best run". */
+export const RACED_RUN: Record<Opponent, string> = { reference: 'reference run', best: 'best run', latest: 'last run' };
 
 /**
  * Which ghost it is: "Ghost · target 24:30", "Ghost · your 25:02 reference run" (or best run, last run), or

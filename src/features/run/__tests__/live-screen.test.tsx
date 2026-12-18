@@ -17,7 +17,7 @@ jest.mock('@/state/use-run', () => ({ useRun: () => mockState.run }));
 jest.mock('@/state/controller-instance', () => ({ runController: { setPrimary: jest.fn(), pause: jest.fn(), resume: jest.fn() } }));
 jest.mock('@/state/data-store', () => ({ useSettings: () => [mockSettings] }));
 jest.mock('@/services/feedback', () => ({ feedbackService: {} }));
-jest.mock('expo-router', () => ({ router: { back: jest.fn(), replace: jest.fn(), dismissAll: jest.fn() } }));
+jest.mock('expo-router', () => ({ router: { back: jest.fn(), replace: jest.fn(), dismissAll: jest.fn() }, Stack: { Screen: () => null } }));
 
 const reading = (advantage: number) => ({ advantage, status: statusOf(advantage) });
 

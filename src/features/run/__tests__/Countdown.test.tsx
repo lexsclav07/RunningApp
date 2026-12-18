@@ -40,6 +40,12 @@ describe('Countdown', () => {
     expect(onDone).toHaveBeenCalledTimes(1);
   });
 
+  it('asks you to keep the app open until Go, as nothing keeps it running before then', async () => {
+    await setup();
+    expect(screen.getByText('Keep Ghost Pace open until Go. The clock starts then.')).toBeTruthy();
+    expect(screen.queryByText(/Put your iPhone away/)).toBeNull();
+  });
+
   it('Start Now skips the rest of the countdown', async () => {
     const { onTick, onDone } = await setup(5);
     await wait(1000);

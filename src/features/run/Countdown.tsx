@@ -86,7 +86,7 @@ export function Countdown({
             </Text>
           </Animated.View>
           <Text variant="subheadline" color="secondaryLabel" align="center">
-            Put your iPhone away. The clock starts at Go.
+            Keep Ghost Pace open until Go. The clock starts then.
           </Text>
         </View>
         <View style={styles.actions}>

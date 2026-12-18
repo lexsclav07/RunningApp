@@ -55,7 +55,7 @@
         "expo-location",
         {
           "locationWhenInUsePermission": "Ghost Pace uses your location during a run to measure where you are on your route and compare you with your ghost.",
-          "locationAlwaysAndWhenInUsePermission": "Choose Always so your run keeps recording while your iPhone is locked in your pocket. Location is only used during runs and stays on this device.",
+          "locationAlwaysAndWhenInUsePermission": "Choose Always so your run keeps recording while your iPhone is locked in your pocket. Location is used during runs, and to check GPS while the Run tab is open. It stays on this device.",
           "isIosBackgroundLocationEnabled": true,
           "isAndroidBackgroundLocationEnabled": true,
           "isAndroidForegroundServiceEnabled": true

@@ -1,5 +1,6 @@
 import { Alert } from 'react-native';
 
+import type { Settings } from '@/data';
 import {
   getPermissionState,
   openAppSettings,
@@ -17,11 +18,26 @@ function ask(title: string, message: string, action: string): Promise<boolean> {
 }
 
 /**
- * Asks for location the way iOS expects: first "While Using", then the upgrade to "Always", each preceded
- * by a plain explanation. Returns false only if the run cannot start (no location at all). "While Using"
- * alone still works, with tracking limited to while the app is on screen.
+ * Whether the upgrade to "Always" was asked for already. iOS shows that prompt only once, but expo-location
+ * reports "While Using" as not yet asked after every launch, so it is remembered in the settings.
  */
-export async function ensureRunPermissions(): Promise<boolean> {
+export interface AlwaysAsked {
+  asked: boolean;
+  /** Called once the upgrade has been asked for. */
+  remember: () => Promise<void>;
+}
+
+/** `AlwaysAsked` from the settings (`locationAlwaysAsked`), remembered with `save`. */
+export function alwaysAskedIn(settings: Settings | undefined, save: (patch: Partial<Settings>) => Promise<void>): AlwaysAsked {
+  return { asked: settings?.locationAlwaysAsked === true, remember: () => save({ locationAlwaysAsked: true }) };
+}
+
+/**
+ * Asks for location the way iOS expects: first "While Using", then the upgrade to "Always" (once), each
+ * preceded by a plain explanation. Returns false only if the run cannot start (no location at all).
+ * "While Using" alone still works, with tracking limited to while the app is on screen.
+ */
+export async function ensureRunPermissions(always?: AlwaysAsked): Promise<boolean> {
   let state = await getPermissionState();
   if (state.foreground === 'undetermined') {
     const go = await ask(
@@ -42,13 +58,16 @@ export async function ensureRunPermissions(): Promise<boolean> {
     if (open) await openAppSettings();
     return false;
   }
-  if (state.background === 'undetermined') {
+  if (state.background === 'undetermined' && !always?.asked) {
     const go = await ask(
       'Keep Tracking When Locked',
       'To keep recording with your iPhone locked in your pocket, choose "Change to Always Allow" on the next prompt. You will see the blue location indicator while a run is active.',
       'Continue',
     );
-    if (go) await requestBackgroundPermission();
+    if (go) {
+      await requestBackgroundPermission();
+      await always?.remember().catch(() => undefined);
+    }
   }
   return true;
 }
