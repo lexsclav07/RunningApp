@@ -37,9 +37,10 @@ export const liveActivityService: LiveActivityBridge = {
       ?.update(p)
       .catch(() => undefined);
   },
+  /** With a final payload (a finished run) it stays on the Lock Screen a while; without one (discarded) it goes at once. */
   end(p) {
     const a = instance();
     current = null;
-    a?.end('default', p ?? undefined).catch(() => undefined);
+    a?.end(p ? 'default' : 'immediate', p ?? undefined).catch(() => undefined);
   },
 };

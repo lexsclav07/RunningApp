@@ -2,7 +2,7 @@ import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 
 import { activeFixes, toGpx } from '@/core';
-import { exportBackup, getRunEvents, type RouteRecord, type SqlDb } from '@/data';
+import { getRunEvents, writeBackup, type RouteRecord, type SqlDb } from '@/data';
 
 const safeName = (s: string) => s.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'route';
 
@@ -34,9 +34,41 @@ export async function shareRunGpx(db: SqlDb, runId: string, name: string): Promi
   );
 }
 
-/** Shares a JSON backup of every route and run, with their raw GPS events. */
+/** "ghost-pace-backup-2026-12-17.json": the day it was made, on this phone's calendar. */
+export function backupFileName(exportedAt: number): string {
+  const d = new Date(exportedAt);
+  const stamp = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  return `ghost-pace-backup-${stamp}.json`;
+}
+
+/** Text is written to the backup file in pieces of about this many characters. */
+const BACKUP_WRITE_CHARS = 1 << 20;
+
+/**
+ * Shares a JSON backup of every route and run, with their raw GPS events. The file is written a piece at a
+ * time (writeBackup), as one string of a long history would pass the JavaScript engine's longest string.
+ */
 export async function shareBackup(db: SqlDb): Promise<void> {
-  const backup = await exportBackup(db);
-  const stamp = new Date(backup.exportedAt).toISOString().slice(0, 10);
-  await writeAndShare(`ghost-pace-backup-${stamp}.json`, JSON.stringify(backup), 'application/json', 'public.json');
+  const exportedAt = Date.now();
+  const name = backupFileName(exportedAt);
+  const file = new File(Paths.cache, name);
+  if (file.exists) file.delete();
+  let buffer = '';
+  let written = false;
+  const flush = async () => {
+    // the first write makes the file, the others add to it
+    await file.write(buffer, { append: written });
+    written = true;
+    buffer = '';
+  };
+  await writeBackup(
+    db,
+    async (text) => {
+      buffer += text;
+      if (buffer.length >= BACKUP_WRITE_CHARS) await flush();
+    },
+    exportedAt,
+  );
+  await flush();
+  await Sharing.shareAsync(file.uri, { mimeType: 'application/json', UTI: 'public.json', dialogTitle: name });
 }

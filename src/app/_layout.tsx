@@ -4,11 +4,18 @@ import '@/services/location-task';
 import { DarkTheme, DefaultTheme, Stack, ThemeProvider, router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
-import { Appearance, View, useColorScheme } from 'react-native';
+import { AppState, Appearance, View, useColorScheme } from 'react-native';
 
 import { runController } from '@/state/controller-instance';
-import { DataProvider, useSettings } from '@/state/data-store';
+import { DataProvider, useDb, useSettings } from '@/state/data-store';
+import { launchScreen } from '@/state/launch';
 import { palettes } from '@/ui';
+
+/**
+ * The tabs are always under the other screens, also when a link opens one of them directly (the Live
+ * Activity opens /live): closing or finishing it then lands on the tabs, never on a screen with no way out.
+ */
+export const unstable_settings = { anchor: '(tabs)' };
 
 function navTheme(dark: boolean) {
   const base = dark ? DarkTheme : DefaultTheme;
@@ -20,6 +27,7 @@ function navTheme(dark: boolean) {
 }
 
 function RootStack() {
+  const db = useDb();
   const [settings] = useSettings();
   const scheme = useColorScheme();
   const appearance = settings?.appearance;
@@ -28,12 +36,19 @@ function RootStack() {
     if (appearance) Appearance.setColorScheme(appearance === 'system' ? 'auto' : appearance);
   }, [appearance]);
 
-  // A run interrupted by a crash or iOS termination resumes where it left off.
+  // A run interrupted by a crash or iOS termination resumes where it left off; a recording the app was
+  // ended on before it got its name asks for one again.
   useEffect(() => {
-    runController.recover().then(
-      (found) => found && router.push('/live'),
+    launchScreen(() => runController.recover(), db).then(
+      (href) => href && router.push(href),
       () => undefined,
     );
+  }, [db]);
+
+  // A run recovered without location access picks GPS up again once it's allowed (back from Settings).
+  useEffect(() => {
+    const sub = AppState.addEventListener('change', (s) => s === 'active' && void runController.retryTracking());
+    return () => sub.remove();
   }, []);
 
   return (

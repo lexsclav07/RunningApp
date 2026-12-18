@@ -7,7 +7,7 @@ import {
   primaryReading,
   checkpointInterval as autoCheckpointInterval,
   climbBests,
-  resolveTargetFinish,
+  targetFinishOrNull,
   toLiveActivityPayload,
   type Cue,
   type CueOptions,
@@ -32,12 +32,14 @@ import {
   getSettings,
   listRuns,
   newId,
+  setRunConfig,
   type PersistedRunConfig,
   type RunSource,
   type Settings,
   type SqlDb,
 } from '@/data';
 
+import { countedRuns } from './counted-runs';
 import { opponentRunId, type Opponent } from './opponent';
 
 export type TapKind = 'start' | 'pause' | 'resume' | 'finish';
@@ -129,6 +131,8 @@ const FLUSH_INTERVAL_SEC = 5;
 const FLUSH_EVENTS = 10;
 /** Live Activity updates are at least this far apart (s) unless the comparison status changes. */
 const LIVE_ACTIVITY_INTERVAL_SEC = 5;
+/** A run whose last record is older than this (s) when the app reopens it is paused at that record. */
+const STALE_RUN_SEC = 600;
 
 interface Active {
   runId: string;
@@ -200,7 +204,7 @@ export class RunController {
           opts.targetFinishSec !== undefined
             ? opts.targetFinishSec
             : route.target && route.comparisonMode !== 'baseline'
-              ? resolveTargetFinish(refFinish, route.target)
+              ? targetFinishOrNull(refFinish, route.target)
               : null;
         const leadWith: PrimaryComparison = route.comparisonMode === 'ghost' ? 'ghost' : settings.defaultPrimary;
         persisted = {
@@ -220,9 +224,17 @@ export class RunController {
       const start: SessionEvent = { type: 'start', t: startedAt };
       session.apply(start);
       await createActiveRun(db, { id: runId, startedAt, config: persisted });
-      await appendEvents(db, runId, [start]);
-      this.active = this.makeActive(runId, session, config, persisted, routeName, settings, startedAt);
-      await this.beginTracking();
+      try {
+        await appendEvents(db, runId, [start]);
+        this.active = this.makeActive(runId, session, config, persisted, routeName, settings, startedAt);
+        this.startTicking();
+        await this.startLocation();
+      } catch (e) {
+        // a start that failed (no location access, storage) leaves no run behind, so the next Start works
+        await this.teardown();
+        await discardRun(db, runId).catch(() => undefined);
+        throw e;
+      }
       this.deps.feedback.tap('start', settings);
       if (settings.liveActivity) this.safe(() => this.deps.liveActivity.start(this.payload()));
       this.publish();
@@ -262,9 +274,12 @@ export class RunController {
   finish(): Promise<{ runId: string; summary: RunSummary }> {
     return this.enqueue(async () => {
       const a = this.requireActive();
-      const e: SessionEvent = { type: 'finish', t: Math.max(this.deps.now(), a.lastFixT) };
-      a.session.apply(e);
-      a.pending.push(e);
+      // after a failed save the finish is already applied (and pending): a retry writes that one
+      if (a.session.snapshot().phase !== 'finished') {
+        const e: SessionEvent = { type: 'finish', t: Math.max(this.deps.now(), a.lastFixT) };
+        a.session.apply(e);
+        a.pending.push(e);
+      }
       await this.flush();
       const summary = a.session.summary();
       const db = await this.deps.db();
@@ -292,6 +307,9 @@ export class RunController {
     if (!this.active) return;
     this.active.session.setPrimary(p);
     this.active.persisted = { ...this.active.persisted, primary: p };
+    // stored, so a run recovered after a crash or iOS termination still leads with it
+    const { runId, persisted } = this.active;
+    void this.enqueue(async () => setRunConfig(await this.deps.db(), runId, persisted)).catch(() => undefined);
     // the other comparison may have you on the other side, which is not a pass
     this.active.passes.reset();
     this.active.cues.resetSide();
@@ -302,6 +320,16 @@ export class RunController {
   /** Restores a run interrupted by a crash or iOS termination, replaying its stored events. */
   recover(): Promise<boolean> {
     return this.enqueue(() => this.recoverInner());
+  }
+
+  /** Starts GPS for a run that has none: location access was off when it was recovered (call on app foreground). */
+  retryTracking(): Promise<void> {
+    return this.enqueue(async () => {
+      const a = this.active;
+      if (!a || a.tracking !== null) return;
+      await this.startLocation().catch(() => undefined);
+      if (a.tracking !== null) this.publish();
+    });
   }
 
   /** Advances the clock between fixes (1 Hz while the app is on screen). */
@@ -332,17 +360,36 @@ export class RunController {
     const db = await this.deps.db();
     const found = await getActiveRun(db);
     if (!found) return false;
+    if (found.events.length === 0) {
+      // the app ended between writing the run and its start: nothing was recorded
+      await discardRun(db, found.run.id);
+      return this.recoverInner();
+    }
     const settings = await getSettings(db);
     const persisted = found.run.config;
     const { config, routeName } = await this.sessionConfig(db, persisted);
     const session = RunSession.replay(config, found.events);
     session.setPrimary(persisted.primary);
     const lastFixT = found.events.reduce((m, e) => (e.type === 'fix' ? Math.max(m, e.fix.t) : m), -Infinity);
-    this.active = this.makeActive(found.run.id, session, config, persisted, routeName, settings, this.deps.now());
-    this.active.lastFixT = lastFixT;
+    const now = this.deps.now();
+    const a = this.makeActive(found.run.id, session, config, persisted, routeName, settings, now);
+    this.active = a;
+    a.lastFixT = lastFixT;
     // the replayed cue state starts fresh; prime it so past events are not announced again
-    this.active.cues.evaluate(session.snapshot());
-    await this.beginTracking();
+    a.cues.evaluate(session.snapshot());
+    // Stopped long ago (a dead battery, a force-quit): the run waits, paused where its record ends, rather
+    // than counting the time until the app was reopened. A short gap (an iOS relaunch) runs on.
+    const lastT = found.events.reduce((m, e) => Math.max(m, e.type === 'fix' ? e.fix.t : e.t), -Infinity);
+    if (session.snapshot().phase === 'running' && now - lastT > STALE_RUN_SEC * 1000) {
+      const pause: SessionEvent = { type: 'pause', t: lastT };
+      session.apply(pause);
+      a.pending.push(pause);
+      await this.flush().catch(() => undefined); // kept pending for the next write
+    }
+    this.startTicking();
+    // without location access (an "Allow Once" that expired, Location Services off) the run is still shown,
+    // to finish or discard; retryTracking picks GPS up again once it's allowed
+    await this.startLocation().catch(() => undefined);
     this.publish();
     return true;
   }
@@ -353,8 +400,8 @@ export class RunController {
     const route = await getRoute(db, p.routeId);
     const reference = p.referenceRunId ? await getRunProfile(db, p.referenceRunId) : null;
     if (!route || !reference) throw new Error('The route or its reference run is missing.');
-    // fastest earlier time on each hill, from every completed run on this route
-    const history = await listRuns(db, { routeId: route.id, status: 'completed' });
+    // fastest earlier time on each hill, from the completed runs that count on this route (no simulated ones on a real route)
+    const history = countedRuns(route, await listRuns(db, { routeId: route.id, status: 'completed' }));
     const profiles = history.flatMap((r) => (r.summary?.route ? [r.summary.route.profile] : []));
     const finishes = history.flatMap((r) => (r.finishSec !== null && r.finishSec > 0 ? [r.finishSec] : []));
     return {
@@ -403,16 +450,23 @@ export class RunController {
     };
   }
 
-  private async beginTracking(): Promise<void> {
+  /** Keep-awake and the clock ticker; location is started separately (startLocation), as it can fail. */
+  private startTicking(): void {
     const a = this.active;
     if (!a) return;
-    if (a.persisted.source === 'gps') {
-      a.tracking = await this.deps.location.start((fixes) => void this.ingestFixes(fixes));
-    } else {
-      a.tracking = 'simulated';
-    }
     if (a.settings.keepAwake) this.safe(() => this.deps.keepAwake.on());
     a.stopTicker = this.deps.ticker?.(() => this.tick()) ?? null;
+  }
+
+  /** Starts location delivery for a GPS run; `tracking` stays null if it fails (no location access). */
+  private async startLocation(): Promise<void> {
+    const a = this.active;
+    if (!a) return;
+    if (a.persisted.source !== 'gps') {
+      a.tracking = 'simulated';
+      return;
+    }
+    a.tracking = await this.deps.location.start((fixes) => void this.ingestFixes(fixes));
   }
 
   private async teardown(): Promise<void> {
@@ -432,7 +486,13 @@ export class RunController {
     const batch = a.pending;
     a.pending = [];
     a.lastFlushMs = this.deps.now();
-    await appendEvents(await this.deps.db(), a.runId, batch);
+    try {
+      await appendEvents(await this.deps.db(), a.runId, batch);
+    } catch (e) {
+      // nothing of the batch was written (one transaction): keep it for the next write
+      a.pending = batch.concat(a.pending);
+      throw e;
+    }
   }
 
   /** Cues, Live Activity and listeners after the session changed. */
@@ -444,7 +504,8 @@ export class RunController {
     if (cues.length > 0) this.safe(() => this.deps.feedback.play(cues, a.settings));
     if (a.settings.liveActivity) {
       const p = this.payload();
-      const key = `${snap.phase}|${p.status}`;
+      // an auto-pause stops or restarts the Lock Screen timer, so it's sent at once like a manual pause
+      const key = `${snap.phase}|${snap.autoPaused}|${p.status}`;
       const now = this.deps.now();
       if (forceActivity || key !== a.lastActivityKey || (now - a.lastActivityMs) / 1000 >= LIVE_ACTIVITY_INTERVAL_SEC) {
         a.lastActivityKey = key;

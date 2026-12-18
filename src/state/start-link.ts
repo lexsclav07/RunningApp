@@ -64,11 +64,18 @@ export function resolveStartRequest(
 }
 
 let pending: StartRequest | null = null;
+let received = false;
 const listeners = new Set<() => void>();
 
 export function setStartRequest(req: StartRequest | null): void {
   pending = req;
+  if (req) received = true;
   for (const l of listeners) l();
+}
+
+/** Whether a start link has arrived since the app launched (the Run tab may have taken it already). */
+export function startRequestReceived(): boolean {
+  return received;
 }
 
 /** The waiting request, cleared. */

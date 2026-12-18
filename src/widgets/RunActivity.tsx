@@ -1,5 +1,5 @@
 import { HStack, Image, Rectangle, Spacer, Text, VStack } from '@expo/ui/swift-ui';
-import { cornerRadius, font, foregroundStyle, frame, monospacedDigit, padding } from '@expo/ui/swift-ui/modifiers';
+import { activityBackgroundTint, cornerRadius, font, foregroundStyle, frame, monospacedDigit, padding } from '@expo/ui/swift-ui/modifiers';
 import { createLiveActivity, type LiveActivityEnvironment } from 'expo-widgets';
 
 import type { LiveActivityPayload } from '@/core';
@@ -9,6 +9,7 @@ import type { LiveActivityPayload } from '@/core';
  * it may not use imports at runtime, hooks or outer variables, so every value it shows comes from the
  * payload (pre-formatted by toLiveActivityPayload) and constants are declared inside the function.
  * The run clock is a SwiftUI timer text, so it ticks on the Lock Screen without app updates.
+ * The Lock Screen card is black in both modes (iOS makes it white in Light Mode): the colours are for dark.
  */
 const RunActivity = (p: LiveActivityPayload, env: LiveActivityEnvironment) => {
   'widget';
@@ -56,7 +57,7 @@ const RunActivity = (p: LiveActivityPayload, env: LiveActivityEnvironment) => {
 
   return {
     banner: (
-      <VStack alignment="leading" spacing={8} modifiers={[padding({ all: 16 })]}>
+      <VStack alignment="leading" spacing={8} modifiers={[padding({ all: 16 }), activityBackgroundTint('#000000')]}>
         <HStack spacing={6}>
           <Image systemName="figure.run" color={mint} size={14} />
           <Text modifiers={[font({ size: 15, weight: 'semibold' }), foregroundStyle('#FFFFFF')]}>{p.routeName}</Text>

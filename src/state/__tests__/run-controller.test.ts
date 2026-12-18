@@ -5,7 +5,18 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { RunSession, buildRouteFromRecording, makeRoute, primaryReading, simulateRun, toEvents, twoHills, type GpsFix } from '@/core';
+import {
+  RunSession,
+  buildRouteFromRecording,
+  climbBests,
+  makeRoute,
+  primaryReading,
+  simulateRun,
+  toEvents,
+  twoHills,
+  type GpsFix,
+  type LiveActivityPayload,
+} from '@/core';
 import {
   DEFAULT_SETTINGS,
   appendEvents,
@@ -19,6 +30,7 @@ import {
   listRuns,
   saveSettings,
   setTarget,
+  type RunSource,
   type SqlDb,
 } from '@/data';
 import { openNodeDb } from '@/data/testing/node-sqlite';
@@ -32,13 +44,16 @@ let dir: string;
 let db: SqlDb;
 let clock: number;
 let calls: string[];
+/** When set, starting location fails as it does without location access. */
+let locationError: Error | null;
 
-function deps(): RunControllerDeps {
+function deps(over: Partial<RunControllerDeps> = {}): RunControllerDeps {
   return {
     db: async () => db,
     location: {
       start: async () => {
         calls.push('location.start');
+        if (locationError) throw locationError;
         return 'background';
       },
       stop: async () => {
@@ -53,16 +68,39 @@ function deps(): RunControllerDeps {
     },
     keepAwake: { on: () => calls.push('awake.on'), off: () => calls.push('awake.off') },
     now: () => clock,
+    ...over,
   };
 }
 
-/** Saves a recorded 1.5 km loop as a route; returns its id. */
-async function seedRoute(): Promise<string> {
+/** The same database, but its next write of a run's events fails, as on a full disk (rolling back the batch). */
+function flakyDb(): { db: SqlDb; failNext: () => void } {
+  let fail = false;
+  return {
+    failNext: () => (fail = true),
+    db: {
+      execAsync: (sql) => db.execAsync(sql),
+      runAsync: async (sql, params) => {
+        if (fail && /INSERT INTO run_(fixes|markers)/.test(sql)) {
+          fail = false;
+          throw new Error('database or disk is full');
+        }
+        return db.runAsync(sql, params);
+      },
+      getAllAsync: (sql, params) => db.getAllAsync(sql, params),
+      getFirstAsync: (sql, params) => db.getFirstAsync(sql, params),
+      closeAsync: () => db.closeAsync(),
+      withTransactionAsync: (fn) => db.withTransactionAsync(fn),
+    },
+  };
+}
+
+/** Saves a recorded 1.5 km loop as a route; returns its id. The recording is simulated unless `source` says. */
+async function seedRoute(source: RunSource = 'simulated'): Promise<string> {
   const events = toEvents(simulateRun(ROUTE, { speed: () => 3, startMs: T0 - 86_400_000, seed: 11 }).fixes);
   await createActiveRun(db, {
     id: 'rec',
     startedAt: T0 - 86_400_000,
-    config: { mode: 'record', routeId: null, referenceRunId: null, targetFinishSec: null, primary: 'baseline', checkpointInterval: null, source: 'simulated' },
+    config: { mode: 'record', routeId: null, referenceRunId: null, targetFinishSec: null, primary: 'baseline', checkpointInterval: null, source },
   });
   await appendEvents(db, 'rec', events);
   await completeRun(db, 'rec', RunSession.replay({ mode: 'record' }, events).summary());
@@ -88,6 +126,7 @@ beforeEach(async () => {
   db = await openNodeDb(join(dir, 'test.db'));
   clock = T0;
   calls = [];
+  locationError = null;
 });
 
 afterEach(async () => {
@@ -459,6 +498,21 @@ describe('RunController', () => {
     expect(c.getSnapshot().trail!.maxBehind).toBeGreaterThanOrEqual(ghost.trail!.maxBehind);
   });
 
+  it('a switched comparison is stored, so a run recovered after a relaunch still leads with it', async () => {
+    const routeId = await seedRoute();
+    const fixes = secondRun();
+    const a = new RunController(deps());
+    await a.startRun({ mode: 'route', routeId, targetFinishSec: 400, primary: 'ghost', source: 'gps' });
+    await feed(a, fixes.slice(0, 100));
+    a.setPrimary('baseline');
+    await feed(a, fixes.slice(100, 200));
+    // iOS ends the app; it relaunches into the same run
+    const b = new RunController(deps());
+    expect(await b.recover()).toBe(true);
+    expect(primaryReading(b.getSnapshot().snapshot!)!.kind).toBe('baseline');
+    expect((await getActiveRun(db))!.run.config.primary).toBe('baseline');
+  });
+
   it('switching the comparison does not play the passing cue', async () => {
     const routeId = await seedRoute();
     const fixes = secondRun(); // ahead of the reference, behind the 400 s ghost
@@ -500,5 +554,196 @@ describe('RunController', () => {
     const c = new RunController(deps());
     await c.startRun({ mode: 'record', source: 'gps' });
     await expect(c.startRun({ mode: 'record', source: 'gps' })).rejects.toThrow(/already/);
+  });
+
+  it('a start whose location fails leaves nothing behind, and the next Start works', async () => {
+    locationError = new Error('Not authorized to use location services');
+    const c = new RunController(deps());
+    await expect(c.startRun({ mode: 'record', source: 'gps' })).rejects.toThrow(/Not authorized/);
+    expect(c.getSnapshot().status).toBe('idle');
+    expect(await listRuns(db)).toHaveLength(0);
+    expect(calls).toEqual(expect.arrayContaining(['awake.off']));
+    expect(calls).not.toContain('la.start');
+    locationError = null;
+    await c.startRun({ mode: 'record', source: 'gps' });
+    expect(c.getSnapshot()).toMatchObject({ status: 'active', tracking: 'background' });
+  });
+
+  it('a start whose first write fails leaves no run behind', async () => {
+    const f = flakyDb();
+    const c = new RunController(deps({ db: async () => f.db }));
+    f.failNext();
+    await expect(c.startRun({ mode: 'record', source: 'gps' })).rejects.toThrow(/full/);
+    expect(await listRuns(db)).toHaveLength(0);
+    await c.startRun({ mode: 'record', source: 'gps' });
+    expect(c.getSnapshot().status).toBe('active');
+  });
+
+  it('a run left without its start event (the app ended in between) is not reopened', async () => {
+    await createActiveRun(db, {
+      id: 'half',
+      startedAt: T0,
+      config: { mode: 'record', routeId: null, referenceRunId: null, targetFinishSec: null, primary: 'baseline', checkpointInterval: null, source: 'gps' },
+    });
+    const c = new RunController(deps());
+    expect(await c.recover()).toBe(false);
+    expect(await listRuns(db)).toHaveLength(0);
+  });
+
+  it('a run recovered without location access is shown, to finish or discard, and picks GPS up once allowed', async () => {
+    const fixes = simulateRun(ROUTE, { speed: () => 3, startMs: T0 + 500, seed: 4 }).fixes;
+    const a = new RunController(deps());
+    await a.startRun({ mode: 'record', source: 'gps' });
+    await feed(a, fixes.slice(0, 120)); // then iOS ends the app; "Allow Once" expires
+    const recorded = a.getSnapshot().snapshot!.distance;
+
+    locationError = new Error('Not authorized to use location services');
+    calls = [];
+    let ticking = false;
+    const b = new RunController(deps({ ticker: () => ((ticking = true), () => (ticking = false)) }));
+    expect(await b.recover()).toBe(true);
+    expect(b.getSnapshot()).toMatchObject({ status: 'active', tracking: null });
+    expect(b.getSnapshot().snapshot!.distance).toBeCloseTo(recorded, 6);
+    expect(ticking).toBe(true);
+    expect(calls).toContain('awake.on');
+
+    await b.retryTracking(); // still not allowed
+    expect(b.getSnapshot().tracking).toBeNull();
+    locationError = null; // allowed in Settings, back in the app
+    await b.retryTracking();
+    expect(b.getSnapshot().tracking).toBe('background');
+    await feed(b, fixes.slice(120, 140));
+    const { summary } = await b.finish();
+    expect(summary.distance).toBeGreaterThan(recorded);
+    expect(ticking).toBe(false);
+  });
+
+  it('a failed write keeps its events for the next one', async () => {
+    const f = flakyDb();
+    const c = new RunController(deps({ db: async () => f.db }));
+    await c.startRun({ mode: 'record', source: 'gps' });
+    const fixes = simulateRun(ROUTE, { speed: () => 3, startMs: T0 + 500, seed: 4 }).fixes.slice(0, 100);
+    await feed(c, fixes.slice(0, 40));
+    f.failNext();
+    await expect(feed(c, fixes.slice(40, 50))).rejects.toThrow(/full/);
+    await feed(c, fixes.slice(50)); // storage works again
+    await c.pause(); // writes everything pending
+    const stored = (await getRunEvents(db, c.getSnapshot().runId!)).filter((e) => e.type === 'fix');
+    expect(stored).toHaveLength(100);
+  });
+
+  it('a pause whose write failed is still there after a relaunch', async () => {
+    const f = flakyDb();
+    const a = new RunController(deps({ db: async () => f.db }));
+    await a.startRun({ mode: 'record', source: 'gps' });
+    const fixes = simulateRun(ROUTE, { speed: () => 3, startMs: T0 + 500, seed: 4 }).fixes;
+    await feed(a, fixes.slice(0, 60));
+    f.failNext();
+    await expect(a.pause()).rejects.toThrow(/full/); // the screen shows Paused
+    await feed(a, fixes.slice(60, 70)); // the next write takes the pause along
+    const b = new RunController(deps());
+    await b.recover();
+    expect(b.getSnapshot().snapshot!.phase).toBe('paused');
+  });
+
+  it('a retried finish keeps the first finish and its last fixes, once', async () => {
+    const f = flakyDb();
+    const c = new RunController(deps({ db: async () => f.db }));
+    await c.startRun({ mode: 'record', source: 'gps' });
+    await feed(c, simulateRun(ROUTE, { speed: () => 3, startMs: T0 + 500, seed: 4 }).fixes.slice(0, 98));
+    clock += 2000;
+    f.failNext();
+    await expect(c.finish()).rejects.toThrow(/full/); // "Could Not Save"
+    clock += 30_000; // Finish, again
+    const { runId, summary } = await c.finish();
+    const events = await getRunEvents(db, runId);
+    expect(events.flatMap((e) => (e.type === 'finish' ? [e.t] : []))).toEqual([summary.endedAt]);
+    expect(events.filter((e) => e.type === 'fix')).toHaveLength(98);
+    expect((await getRun(db, runId))?.status).toBe('completed');
+  });
+
+  it('a run reopened long after it stopped (a dead battery) waits, paused where its record ends', async () => {
+    const fixes = simulateRun(ROUTE, { speed: () => 3, startMs: T0 + 500, seed: 4 }).fixes;
+    const a = new RunController(deps());
+    await a.startRun({ mode: 'record', source: 'gps' });
+    await feed(a, fixes.slice(0, 120));
+    await feed(a, fixes.slice(120, 125)); // stored up to here (the 5 s write)
+    const stoppedAt = a.getSnapshot().snapshot!.runSec;
+    const lastT = fixes[124].t;
+
+    clock = lastT + 90 * 60_000; // charged and reopened 90 minutes later
+    const b = new RunController(deps());
+    expect(await b.recover()).toBe(true);
+    clock += 5000;
+    b.tick();
+    expect(b.getSnapshot().snapshot).toMatchObject({ phase: 'paused' });
+    expect(b.getSnapshot().snapshot!.runSec).toBeCloseTo(stoppedAt, 6);
+    const markers = (await getRunEvents(db, b.getSnapshot().runId!)).filter((e) => e.type === 'pause');
+    expect(markers).toEqual([{ type: 'pause', t: lastT }]);
+    await b.ingestFixes([{ ...fixes[125], t: clock }]); // a fix at home is not part of the run
+    const { summary } = await b.finish();
+    expect(summary.runSec).toBeCloseTo(stoppedAt, 6);
+
+    // a short gap (iOS relaunching the app in the background) runs on as before
+    const c = new RunController(deps());
+    await c.startRun({ mode: 'record', source: 'gps' });
+    const later = simulateRun(ROUTE, { speed: () => 3, startMs: clock + 500, seed: 4 }).fixes;
+    await feed(c, later.slice(0, 60));
+    clock = later[59].t + 3 * 60_000;
+    const d = new RunController(deps());
+    expect(await d.recover()).toBe(true);
+    expect(d.getSnapshot().snapshot!.phase).toBe('running');
+  });
+
+  it('an auto-pause stops and restarts the Lock Screen timer at once', async () => {
+    await saveSettings(db, { autoPause: true });
+    const updates: { at: number; p: LiveActivityPayload }[] = [];
+    const c = new RunController(
+      deps({ liveActivity: { start: () => undefined, update: (p) => updates.push({ at: clock, p }), end: () => undefined } }),
+    );
+    await c.startRun({ mode: 'record', source: 'gps' });
+    const fixes = simulateRun(ROUTE, { speed: () => 3, startMs: T0 + 500, seed: 6, stops: [{ atSec: 120, durationSec: 60 }] }).fixes;
+    let was = false;
+    const flips: number[] = [];
+    for (const f of fixes.slice(0, 260)) {
+      clock = f.t;
+      await c.ingestFixes([f]);
+      const now = c.getSnapshot().snapshot!.autoPaused;
+      if (now !== was) flips.push(clock);
+      was = now;
+    }
+    expect(flips).toHaveLength(2); // stopped, then off again
+    for (const at of flips) {
+      const sent = updates.find((u) => u.at === at);
+      expect(sent).toBeDefined();
+      expect(sent!.p.pausedAtMs === null).toBe(at === flips[1]);
+    }
+  });
+
+  it('only runs that count give the route’s best and hill bests: a simulated run on a real route doesn’t', async () => {
+    const routeId = await seedRoute('gps');
+    const recording = (await listRuns(db, { routeId }))[0];
+    const sim = new RunController(deps());
+    await sim.startRun({ mode: 'route', routeId, source: 'simulated' });
+    await feed(sim, simulateRun(ROUTE, { speed: () => 4, startMs: T0 + 1000, seed: 12 }).fixes); // far faster
+    clock += 5000;
+    await sim.finish();
+
+    clock = T0 + 86_400_000;
+    const c = new RunController(deps());
+    await c.startRun({ mode: 'route', routeId, opponent: 'best', source: 'gps' });
+    expect((await getRun(db, c.getSnapshot().runId!))?.config.referenceRunId).toBe('rec');
+    let hillBest: number | null = null;
+    const fixes = simulateRun(ROUTE, { speed: () => 3.1, startMs: clock + 1000, seed: 12 }).fixes;
+    for (let i = 0; i < fixes.length; i += 10) {
+      await feed(c, fixes.slice(i, i + 10));
+      hillBest ??= c.getSnapshot().snapshot?.route?.upcomingClimb?.bestSec ?? null;
+    }
+    clock += 5000;
+    const { summary } = await c.finish();
+    expect(summary.route!.previousBestSec).toBeCloseTo(recording.finishSec!, 6);
+    const route = (await getRoute(db, routeId))!;
+    expect(hillBest).not.toBeNull();
+    expect(hillBest).toBeCloseTo(climbBests([recording.summary!.route!.profile], route.climbs)[0]!, 6);
   });
 });
