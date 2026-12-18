@@ -52,7 +52,7 @@ The layers depend on each other in this order only: `src/core` ‚Üê `src/data` ‚Ü
   - The Live Activity uses platform files: `live-activity.ios.ts` (expo-widgets) and a no-op `live-activity.ts`.
 - **`src/widgets/RunActivity.tsx`: the Live Activity layout.** It's a `'widget'` function, so no runtime imports, hooks or outer variables are allowed. Everything it shows comes pre-formatted from `toLiveActivityPayload`.
 - **UI.**
-  - `src/ui` holds the design tokens (`theme.ts`: iOS semantic colours, a mint accent, an orange "behind" colour, the iOS type scale) and shared components.
+  - `src/ui` holds the design tokens (`theme.ts`: iOS semantic colours, a green accent (as on the app icon), a red "behind" colour, the iOS type scale) and shared components.
   - The run screen (`src/app/live.tsx`) is dark by default: it wraps itself in `<ForceDark>` from the "Dark Run Screen" setting, and run components call plain `useTheme()` so they inherit it.
   - Naming: whatever you race is "your ghost". "Reference" appears on the run screen only for the unscaled run when a target also exists. "Baseline" is only a route's original run.
   - `GapPlot` (`src/features/charts`) draws every gap graph: `live`, `report` and `mini`. Its geometry is pure, in `gap-geometry.ts`. `GapHero` and `GapMeter` (`src/features/run`) build the run screen around it, and the meter must use the plot's `PLOT_INSETS` to stay level with it.

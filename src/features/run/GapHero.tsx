@@ -142,7 +142,7 @@ function Line({ children, warning }: { children: string; warning?: boolean }) {
   );
 }
 
-/** "PAUSED" over the frozen graph, or under the clock. Not orange, which would read as behind. */
+/** "PAUSED" over the frozen graph, or under the clock. Not red, which would read as behind. */
 export function PausedPill({ label }: { label: 'Paused' | 'Auto-paused' }) {
   const { colors } = useTheme();
   return (

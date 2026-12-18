@@ -23,7 +23,7 @@ const coordinate = (p: { lat: number; lon: number }) => ({ latitude: p.lat, long
 const zoomFor = (deg: number, pts: number) => Math.log2((pts * 360) / (256 * Math.max(deg, 1e-5)));
 
 /**
- * After-run map: the route on Apple Maps, coloured where the run was ahead (accent), behind (orange) or
+ * After-run map: the route on Apple Maps, coloured where the run was ahead (accent), behind (red) or
  * even (neutral) against `kind`. Past `ranTo` metres, where an unfinished run stopped, the line is thin
  * and faint. Map tiles need an internet connection; the line and markers are drawn regardless. Off iOS it
  * falls back to the offline route outline.

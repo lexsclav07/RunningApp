@@ -13,10 +13,10 @@ import type { LiveActivityPayload } from '@/core';
  */
 const RunActivity = (p: LiveActivityPayload, env: LiveActivityEnvironment) => {
   'widget';
-  const mint = env.isLuminanceReduced ? '#FFFFFF' : '#5EE6D0';
-  const orange = env.isLuminanceReduced ? '#FFFFFF' : '#FF9F0A';
+  const green = env.isLuminanceReduced ? '#FFFFFF' : '#30D158';
+  const red = env.isLuminanceReduced ? '#FFFFFF' : '#FF453A';
   const grey = '#8E8E93';
-  const deltaColor = p.status === 'ahead' ? mint : p.status === 'behind' ? orange : '#FFFFFF';
+  const deltaColor = p.status === 'ahead' ? green : p.status === 'behind' ? red : '#FFFFFF';
   const statusText =
     p.status === 'ahead'
       ? `AHEAD OF ${p.comparisonLabel}`
@@ -42,11 +42,11 @@ const RunActivity = (p: LiveActivityPayload, env: LiveActivityEnvironment) => {
     <HStack spacing={2} alignment="center">
       <HStack spacing={0} modifiers={[cornerRadius(3)]}>
         <Rectangle modifiers={[foregroundStyle('#3A3A3C'), frame({ width: half - behindW, height: 6 })]} />
-        <Rectangle modifiers={[foregroundStyle(orange), frame({ width: behindW, height: 6 })]} />
+        <Rectangle modifiers={[foregroundStyle(red), frame({ width: behindW, height: 6 })]} />
       </HStack>
       <Rectangle modifiers={[foregroundStyle('#FFFFFF'), frame({ width: 2, height: 14 })]} />
       <HStack spacing={0} modifiers={[cornerRadius(3)]}>
-        <Rectangle modifiers={[foregroundStyle(mint), frame({ width: aheadW, height: 6 })]} />
+        <Rectangle modifiers={[foregroundStyle(green), frame({ width: aheadW, height: 6 })]} />
         <Rectangle modifiers={[foregroundStyle('#3A3A3C'), frame({ width: half - aheadW, height: 6 })]} />
       </HStack>
     </HStack>
@@ -59,7 +59,7 @@ const RunActivity = (p: LiveActivityPayload, env: LiveActivityEnvironment) => {
     banner: (
       <VStack alignment="leading" spacing={8} modifiers={[padding({ all: 16 }), activityBackgroundTint('#000000')]}>
         <HStack spacing={6}>
-          <Image systemName="figure.run" color={mint} size={14} />
+          <Image systemName="figure.run" color={green} size={14} />
           <Text modifiers={[font({ size: 15, weight: 'semibold' }), foregroundStyle('#FFFFFF')]}>{p.routeName}</Text>
           <Spacer />
           <Text modifiers={[font({ size: 11, weight: 'bold' }), foregroundStyle(grey)]}>{p.distanceText}</Text>
@@ -78,7 +78,7 @@ const RunActivity = (p: LiveActivityPayload, env: LiveActivityEnvironment) => {
         {p.comparisonLabel ? bar : null}
       </VStack>
     ),
-    compactLeading: <Image systemName="figure.run" color={mint} />,
+    compactLeading: <Image systemName="figure.run" color={green} />,
     compactTrailing: delta(14),
     minimal: <Image systemName="figure.run" color={deltaColor} />,
     expandedLeading: (

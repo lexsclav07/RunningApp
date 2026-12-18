@@ -165,7 +165,7 @@ describe('the last race', () => {
     expect(styleOf(screen.getByText('dead heat')).color).toBe(palettes.light.label);
   });
 
-  it('keeps orange for behind: the badge beside a simulated win is grey', async () => {
+  it('keeps red for behind: the badge beside a simulated win is grey', async () => {
     await card({ runs: [run('sim', { margin: 5, source: 'simulated' })] });
     expect(styleOf(screen.getByText('SIMULATED')).color).toBe(palettes.light.secondaryLabel);
   });

@@ -2,9 +2,9 @@ import { Platform, type TextStyle } from 'react-native';
 
 /**
  * Design tokens. Colours follow Apple's semantic system colours (grouped backgrounds, labels, separators)
- * with one restrained accent: mint/turquoise for the primary metric and active states. "Ahead" uses the
- * accent and "behind" uses system orange; neither is ever the only signal (signs, bar direction and words
- * carry the meaning too).
+ * with one accent: green, as on the app icon, for the primary metric and active states. "Ahead" uses the
+ * green and "behind" uses red; neither is ever the only signal (signs, bar direction and words carry the
+ * meaning too). Light mode uses deeper shades so white button text and small text stay readable.
  */
 export interface Palette {
   background: string;
@@ -41,12 +41,12 @@ export const palettes: Record<'light' | 'dark', Palette> = {
     fill: 'rgba(120,120,128,0.12)',
     fillStrong: 'rgba(120,120,128,0.2)',
     segment: '#FFFFFF',
-    accent: '#00A99D',
+    accent: '#1C9A42',
     onAccent: '#FFFFFF',
-    ahead: '#00A99D',
-    behind: '#E07800',
-    aheadText: '#007A71',
-    behindText: '#A85A00',
+    ahead: '#1C9A42',
+    behind: '#E5352A',
+    aheadText: '#137333',
+    behindText: '#C5221F',
     danger: '#FF3B30',
     warning: '#FF9500',
   },
@@ -61,12 +61,12 @@ export const palettes: Record<'light' | 'dark', Palette> = {
     fill: 'rgba(120,120,128,0.24)',
     fillStrong: 'rgba(120,120,128,0.36)',
     segment: '#636366',
-    accent: '#5EE6D0',
+    accent: '#30D158',
     onAccent: '#000000',
-    ahead: '#5EE6D0',
-    behind: '#FF9F0A',
-    aheadText: '#5EE6D0',
-    behindText: '#FF9F0A',
+    ahead: '#30D158',
+    behind: '#FF453A',
+    aheadText: '#30D158',
+    behindText: '#FF5A4F',
     danger: '#FF453A',
     warning: '#FF9F0A',
   },
