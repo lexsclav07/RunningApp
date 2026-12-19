@@ -65,7 +65,8 @@ export async function ensureRunPermissions(always?: AlwaysAsked): Promise<boolea
       'Continue',
     );
     if (go) {
-      await requestBackgroundPermission();
+      // a failed ask (Expo Go can refuse it) still leaves a run that records while the app is open
+      await requestBackgroundPermission().catch(() => undefined);
       await always?.remember().catch(() => undefined);
     }
   }

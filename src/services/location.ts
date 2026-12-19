@@ -47,23 +47,28 @@ let foregroundWatch: Location.LocationSubscription | null = null;
 /**
  * Starts run tracking. With "Always" permission the OS delivers fixes to the background task
  * (location-task.ts) even with the screen locked. With only "While Using", it falls back to a foreground
- * watch: tracking pauses whenever the app is not on screen, which the run screen says.
+ * watch: tracking pauses whenever the app is not on screen, which the run screen says. It falls back the
+ * same way when background updates can't start (Expo Go has no background location mode).
  * Returns which mode is active.
  */
 export async function startRunTracking(onForegroundFix: (fixes: GpsFix[]) => void): Promise<'background' | 'foreground'> {
   const { background } = await getPermissionState();
   if (background === 'granted' && Platform.OS !== 'web') {
-    if (!(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK))) {
-      await Location.startLocationUpdatesAsync(LOCATION_TASK, {
-        accuracy: Location.Accuracy.BestForNavigation,
-        activityType: Location.ActivityType.Fitness,
-        distanceInterval: 0,
-        pausesUpdatesAutomatically: false,
-        showsBackgroundLocationIndicator: true,
-        foregroundService: { notificationTitle: 'Ghost Pace', notificationBody: 'Recording your run' },
-      });
+    try {
+      if (!(await Location.hasStartedLocationUpdatesAsync(LOCATION_TASK))) {
+        await Location.startLocationUpdatesAsync(LOCATION_TASK, {
+          accuracy: Location.Accuracy.BestForNavigation,
+          activityType: Location.ActivityType.Fitness,
+          distanceInterval: 0,
+          pausesUpdatesAutomatically: false,
+          showsBackgroundLocationIndicator: true,
+          foregroundService: { notificationTitle: 'Ghost Pace', notificationBody: 'Recording your run' },
+        });
+      }
+      return 'background';
+    } catch {
+      // recording while the app is open beats not recording at all
     }
-    return 'background';
   }
   foregroundWatch?.remove();
   foregroundWatch = await Location.watchPositionAsync(

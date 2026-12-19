@@ -1,4 +1,3 @@
-import { AppleMaps } from 'expo-maps';
 import { Platform, StyleSheet, View } from 'react-native';
 
 import { advantageSegments, type PrimaryComparison, type RoutePoint } from '@/core';
@@ -17,6 +16,22 @@ function splitAt(points: RoutePoint[], d: number): [RoutePoint[], RoutePoint[]] 
   return [[...points.slice(0, i), at], [at, ...points.slice(i)]];
 }
 
+type AppleMapsApi = (typeof import('expo-maps'))['AppleMaps'];
+let appleMapsApi: AppleMapsApi | null | undefined;
+
+/** Apple Maps, loaded on first use: Expo Go has no ExpoMaps module, and loading it there throws. Null = unavailable. */
+function appleMaps(): AppleMapsApi | null {
+  if (appleMapsApi === undefined) {
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      appleMapsApi = (require('expo-maps') as typeof import('expo-maps')).AppleMaps;
+    } catch {
+      appleMapsApi = null;
+    }
+  }
+  return appleMapsApi;
+}
+
 const coordinate = (p: { lat: number; lon: number }) => ({ latitude: p.lat, longitude: p.lon });
 
 /** Rough zoom that fits a span of `deg` degrees into ~`pts` points of map width (web-mercator tiles of 256). */
@@ -26,7 +41,7 @@ const zoomFor = (deg: number, pts: number) => Math.log2((pts * 360) / (256 * Mat
  * After-run map: the route on Apple Maps, coloured where the run was ahead (accent), behind (red) or
  * even (neutral) against `kind`. Past `ranTo` metres, where an unfinished run stopped, the line is thin
  * and faint. Map tiles need an internet connection; the line and markers are drawn regardless. Off iOS it
- * falls back to the offline route outline.
+ * falls back to the offline route outline, as it does where Apple Maps isn't available (Expo Go).
  */
 export function RunMap({
   points,
@@ -42,7 +57,8 @@ export function RunMap({
   height?: number;
 }) {
   const { colors, dark } = useTheme();
-  if (Platform.OS !== 'ios' || points.length < 2) return <RouteShape points={points} height={height * 0.7} />;
+  const AppleMaps = Platform.OS === 'ios' ? appleMaps() : null;
+  if (!AppleMaps || points.length < 2) return <RouteShape points={points} height={height * 0.7} />;
 
   const step = Math.max(1, Math.floor(points.length / 400));
   const thinned = points.filter((_, i) => i % step === 0 || i === points.length - 1);

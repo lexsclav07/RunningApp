@@ -46,6 +46,14 @@ describe('location permissions before a run', () => {
     expect(requestBackgroundPermission).toHaveBeenCalledTimes(1);
   });
 
+  it('a refused Always request (as in Expo Go) still lets the run start, recording with the app open', async () => {
+    answerWith('Continue');
+    jest.mocked(requestBackgroundPermission).mockRejectedValueOnce(new Error('Background location is not available'));
+    const remember = jest.fn(async () => undefined);
+    expect(await ensureRunPermissions({ asked: false, remember })).toBe(true);
+    expect(remember).toHaveBeenCalledTimes(1);
+  });
+
   it('asks again later when the runner chose Not Now, as iOS has not asked yet', async () => {
     const titles = answerWith('Not Now');
     const remember = jest.fn(async () => undefined);

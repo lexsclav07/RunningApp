@@ -36,6 +36,23 @@ Everything works offline and stays on the phone. There is no account, server or 
 
 Automated checks: `npm test` (814 tests, including the brief's acceptance criteria 1–16), `npm run typecheck`, `npm run lint`, and `npx expo export --platform ios`, which compiles the iOS bundle.
 
+## Try it on your iPhone for free (Expo Go)
+
+[Expo Go](https://apps.apple.com/app/expo-go/id982107779) runs the app on your own iPhone with real GPS, without an Apple Developer membership.
+
+1. Install **Expo Go** from the App Store.
+2. On your computer, in this folder (`npm install` the first time):
+   ```bash
+   npx expo start --go --no-dev --minify
+   ```
+   `--go` opens it in Expo Go rather than a development build, and `--no-dev --minify` runs it as the release would, without developer warnings popping up mid-run.
+3. With the iPhone on the same Wi-Fi as the computer, scan the QR code with the Camera app. If the phone can't reach the computer (a firewall, or a different network), add `--tunnel`.
+4. Allow location **While Using the App**.
+
+Once it has loaded, you can leave the Wi-Fi and go for a run. Keep the app open with the screen on (it stays awake during a run).
+
+What Expo Go can't do, so test these with a real build: recording with the phone locked, the Lock Screen Live Activity, the map after a run (Expo Go draws the route outline instead), the app icon and the "Always" location prompt.
+
 ## See it in your browser (no Mac or iPhone needed)
 
 EAS can build an iPhone Simulator version of the app in the cloud, and [Appetize](https://appetize.io) runs it in a browser tab. You don't need an Apple Developer membership, because nothing is installed on a phone.
