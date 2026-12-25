@@ -1,0 +1,4 @@
+title: Ghost Pace
+description: Race your ghost on every run.
+# The design specs and plans stay off the public site, and out of Jekyll's Liquid processing.
+exclude: [superpowers]

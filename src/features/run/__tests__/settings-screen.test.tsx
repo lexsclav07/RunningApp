@@ -1,8 +1,10 @@
 import { describe, expect, it, jest } from '@jest/globals';
-import { render, screen } from '@testing-library/react-native';
+import { fireEvent, render, screen } from '@testing-library/react-native';
+import * as Linking from 'expo-linking';
 
 import SettingsScreen from '@/app/(tabs)/settings/index';
 import { DEFAULT_SETTINGS } from '@/data';
+import { PRIVACY_URL, SUPPORT_URL } from '@/ui/links';
 
 jest.mock('@/state/data-store', () => ({
   useSettings: () => [jest.requireActual<typeof import('@/data')>('@/data').DEFAULT_SETTINGS, jest.fn()],
@@ -15,6 +17,7 @@ jest.mock('@/services/backup-file', () => ({ pickBackup: jest.fn() }));
 jest.mock('@/services/export', () => ({ shareBackup: jest.fn() }));
 jest.mock('@/services/location', () => ({ getPermissionState: jest.fn(async () => ({ foreground: 'granted', background: 'granted' })), openAppSettings: jest.fn() }));
 jest.mock('expo-router', () => ({ useFocusEffect: jest.fn() }));
+jest.mock('expo-linking', () => ({ openURL: jest.fn(async () => true) }));
 
 describe('Settings: what it says', () => {
   it('Announce: what each switch covers, and what is always given', async () => {
@@ -47,5 +50,15 @@ describe('Settings: what it says', () => {
         'Choose Always so runs keep recording with your iPhone locked. Location is used during runs, and to check GPS while the Run tab is open. It never leaves this device.',
       ),
     ).toBeTruthy();
+  });
+
+  it('About has Privacy Policy and Support rows that open the public pages', async () => {
+    await render(<SettingsScreen />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Privacy Policy' }));
+    expect(Linking.openURL).toHaveBeenLastCalledWith(PRIVACY_URL);
+    await fireEvent.press(screen.getByRole('button', { name: 'Support' }));
+    expect(Linking.openURL).toHaveBeenLastCalledWith(SUPPORT_URL);
+    expect(PRIVACY_URL).toBe('https://lexsclav07.github.io/RunningApp/privacy/');
+    expect(SUPPORT_URL).toBe('https://lexsclav07.github.io/RunningApp/');
   });
 });

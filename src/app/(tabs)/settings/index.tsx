@@ -1,4 +1,5 @@
 import Constants from 'expo-constants';
+import * as Linking from 'expo-linking';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Alert, StyleSheet, Switch, View } from 'react-native';
@@ -11,6 +12,7 @@ import { shareBackup } from '@/services/export';
 import { getPermissionState, openAppSettings, type PermissionLevel } from '@/services/location';
 import { useDb, useMutation, useQuery, useSettings } from '@/state/data-store';
 import { ListRow, ListSection, Screen, SegmentedControl, space, useTheme } from '@/ui';
+import { PRIVACY_URL, SUPPORT_URL } from '@/ui/links';
 
 const THRESHOLDS = [3, 5, 10, 15];
 const COOLDOWNS = [20, 30, 60, 120];
@@ -215,6 +217,9 @@ export default function SettingsScreen() {
       <ListSection header="About">
         <ListRow title="Version" value={Constants.expoConfig?.version ?? '—'} />
         <ListRow title="Storage" value="On this iPhone only" />
+        {/* In Safari, not an in-app browser, so the age rating's "Unrestricted Web Access" stays a clear No */}
+        <ListRow title="Privacy Policy" onPress={() => void Linking.openURL(PRIVACY_URL).catch(() => undefined)} />
+        <ListRow title="Support" onPress={() => void Linking.openURL(SUPPORT_URL).catch(() => undefined)} />
       </ListSection>
     </Screen>
   );

@@ -95,7 +95,7 @@ The app needs a **development build**. Expo Go can't run background location or 
    ```
    JavaScript changes reload instantly. You only rebuild after changing native configuration (`app.json` plugins or native packages).
 
-For a build that runs without the dev server, use `--profile preview`. For TestFlight, run `npx eas-cli@latest build --profile production --platform ios`, then `npx eas-cli@latest submit -p ios`.
+For a build that runs without the dev server, use `--profile preview`. For TestFlight and the App Store, follow `store/owner-checklist.md`: it lists, in order, what only the owner can do (the Apple Developer Program, GitHub Pages for the privacy policy, the App Store Connect record, `npx eas-cli@latest build --profile production --platform ios`, then `npx eas-cli@latest submit -p ios --latest`). The listing, review notes and screenshot plan are beside it in `store/`.
 
 The free EAS plan allows 15 iOS builds a month, at low priority.
 
