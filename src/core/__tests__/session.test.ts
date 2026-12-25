@@ -192,6 +192,66 @@ describe('RunSession lifecycle and run clock', () => {
     expect(() => new RunSession({ mode: 'route', reference: REF })).toThrow();
   });
 
+  it('distance mode requires a reference with a distance', () => {
+    expect(() => new RunSession({ mode: 'distance' })).toThrow();
+    expect(() => new RunSession({ mode: 'distance', reference: { d: [0], t: [0] } })).toThrow();
+    expect(() => new RunSession({ mode: 'distance', reference: { d: [0, 0], t: [0, 0] } })).toThrow();
+  });
+
+  it('distance mode fills the race block as route mode does: onRoute from the first fix, no climbs, never off route', () => {
+    const ref: TimeProfile = { d: [0, 2000], t: [0, 600] };
+    const s = new RunSession({ mode: 'distance', reference: ref });
+    s.apply({ type: 'start', t: at(0) });
+    const before = route(s.tick(at(0)));
+    expect(before.match).toBe('acquiring');
+    expect(before.length).toBe(2000);
+    expect(before.baseline).toBeNull();
+    // running east, then 300 m off any route anyone has: still on route, progress is the distance run
+    const fixes = [...steady(0, 60, 3, 0), ...steady(61, 120, 3, 183).map((f) => ({ ...f, ...proj.toLatLon(500, 0) }))];
+    s.apply({ type: 'fix', fix: fixes[0] });
+    expect(route(s.tick(at(0))).match).toBe('onRoute');
+    for (const f of fixes.slice(1)) s.apply({ type: 'fix', fix: f });
+    const snap = s.tick(at(60));
+    expect(snap.mode).toBe('distance');
+    const r = route(snap);
+    expect(r.match).toBe('onRoute');
+    expect(r.progress).toBe(snap.distance);
+    expect(r.remaining).toBeCloseTo(2000 - snap.distance, 9);
+    expect(r.offset).toBeNull();
+    expect(r.upcomingClimb).toBeNull();
+    expect(r.lastClimb).toBeNull();
+    expect(r.previousBestSec).toBeNull();
+    expect(r.baseline!.advantage).toBeCloseTo((snap.distance / 2000) * 600 - snap.runSec, 6);
+    s.apply({ type: 'finish', t: at(120) });
+    const sum = s.summary().route!;
+    expect(sum.offRouteSec).toBe(0);
+    expect(sum.climbs).toEqual([]);
+    expect(sum.completed).toBe(false);
+  });
+
+  it('a resume in distance mode resets the distance anchor (there is no matcher)', () => {
+    const s = replay({ mode: 'distance', reference: { d: [0, 2000], t: [0, 600] } }, [
+      { type: 'start', t: at(0) },
+      ...fixEvents(steady(0, 30, 3, 0)),
+      { type: 'pause', t: at(31) },
+      ...fixEvents(steady(32, 60, 3, 93)),
+      { type: 'resume', t: at(61) },
+      ...fixEvents(steady(62, 90, 3, 180)),
+    ]);
+    // the walk while paused isn't counted
+    expect(s.snapshot().distance).toBeLessThan(180);
+    expect(route(s.snapshot()).progress).toBe(s.snapshot().distance);
+  });
+
+  it('keeps run time at each distance in every mode', () => {
+    const events: SessionEvent[] = [{ type: 'start', t: at(0) }, ...fixEvents(steady(0, 200, 3, 0)), { type: 'finish', t: at(200) }];
+    const recording = replay({ mode: 'record' }, events).distanceProfile();
+    expect(recording!.d.at(-1)).toBeCloseTo(600, -1);
+    expect(replay(routeConfig(), events).distanceProfile()).toEqual(recording);
+    expect(replay({ mode: 'distance', reference: REF }, events).distanceProfile()).toEqual(recording);
+    expect(new RunSession({ mode: 'record' }).distanceProfile()).toBeNull();
+  });
+
   it('summary() needs a started run', () => {
     expect(() => new RunSession({ mode: 'record' }).summary()).toThrow();
   });

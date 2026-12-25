@@ -60,10 +60,17 @@ export type SessionEvent =
   | { type: 'start'; t: number } | { type: 'pause'; t: number } | { type: 'resume'; t: number }
   | { type: 'finish'; t: number } | { type: 'fix'; fix: GpsFix };
 export interface ComparisonReading { advantage: number; status: AdvantageStatus }
+/**
+ * 'record': a new route. 'route': a run matched along a saved route against a reference. 'distance': a
+ * race by distance anywhere ("Anywhere" on screen): progress is the distance run, and the race ends at
+ * the reference's last distance.
+ */
+export type SessionMode = 'record' | 'route' | 'distance';
 export interface SessionConfig {
-  mode: 'record' | 'route';
-  route?: { geometry: RouteGeometry; climbs: Climb[] };
-  reference?: TimeProfile;            // required when mode = 'route'
+  mode: SessionMode;
+  route?: { geometry: RouteGeometry; climbs: Climb[] };   // required when mode = 'route'
+  /** Required when mode = 'route' (run time vs route progress) or 'distance' (run time vs distance run). */
+  reference?: TimeProfile;
   climbBests?: (number | null)[];     // fastest earlier time per route climb (aligned with route.climbs)
   routeBestSec?: number | null;       // fastest earlier finish on this route, for "new best" at the finish
   autoPause?: boolean;                // leave detected stops out of run time (default off)
@@ -74,7 +81,7 @@ export interface SessionConfig {
 }
 export interface LiveSnapshot {
   phase: 'idle' | 'running' | 'paused' | 'finished';
-  mode: 'record' | 'route';
+  mode: SessionMode;
   startedAt: number | null;           // epoch ms
   runSec: number; movingSec: number; wallSec: number;
   /** The clock is auto-paused at a stop (only with SessionConfig.autoPause). */
@@ -85,6 +92,10 @@ export interface LiveSnapshot {
   /** The latest whole kilometre run and its split time (s); null before the first. */
   lastKm: { km: number; splitSec: number } | null;
   gps: { quality: GpsQuality; accuracy: number | null; lastFixAgeSec: number | null };
+  /**
+   * The race: along the route in route mode; in distance mode progress is the distance run (≤ length,
+   * the reference's distance), the match is 'onRoute' from the first fix, and there are no climbs.
+   */
   route: null | {
     match: MatchState; progress: number; length: number; remaining: number; offset: number | null;
     finishedSec: number | null;       // run time at route-end crossing

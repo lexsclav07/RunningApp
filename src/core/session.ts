@@ -19,6 +19,12 @@
  *   finishedSec = runSec + clamp((length − progress) / max(v, 1), 0, 10), where v (m/s) is the progress
  *   speed over the trailing 10 s of run time. Every route value then freezes there (a finish tapped
  *   later doesn't change it); distance and run time keep counting until the finish event.
+ * - Distance mode (a race by distance anywhere) shares route mode's comparisons, splits, projection, trail
+ *   and finish freeze, with no matcher: progress = min(distance run, L), where L is the reference's last
+ *   distance, and every accepted active fix is a reading ('onRoute' from the first fix, no climbs, never
+ *   off route). The race ends at the first fix with distance ≥ L, its time interpolated between that fix
+ *   and the previous reading (the crossing is bracketed, so nothing is extrapolated).
+ * - Every mode keeps run time at each distance run (`distanceProfile`), so any run can be raced by distance.
  * - Engine state depends on the events only. `tick` merely moves the clock at which derived values are
  *   read (run time, GPS age, 'lost', pace staleness), so replaying a log reproduces the run exactly.
  */
@@ -26,6 +32,7 @@ import { AutoPause } from './auto-pause';
 import { ClimbTracker } from './climbs';
 import { advantageAt, statusOf } from './comparison';
 import { DistanceAccumulator } from './distance';
+import { DistanceTrack } from './distance-race';
 import { assessElevation, gainLoss, smoothElevation, upcomingClimb, usableAltitude } from './elevation';
 import { classifyFix } from './filter';
 import { gapTrail, type GapPoint, type GapTrail } from './gap';
@@ -50,6 +57,7 @@ import type {
   RunSummary,
   SessionConfig,
   SessionEvent,
+  SessionMode,
   SplitResult,
   TimeProfile,
 } from './types';
@@ -76,9 +84,11 @@ const OFF_ROUTE_SIGMAS = 2.5;
 
 type ProgressSample = { progress: number; runSec: number };
 
-/** Per-run state of a route-mode session. */
+/** Per-run state of a route-mode or distance-mode session. */
 interface RouteRun {
-  readonly geometry: RouteGeometry;
+  /** 'route': progress from the matcher along `geometry`; 'distance': progress = distance run (no geometry). */
+  readonly kind: 'route' | 'distance';
+  readonly geometry: RouteGeometry | null;
   readonly climbs: Climb[];
   readonly length: number;
   readonly reference: TimeProfile;
@@ -86,7 +96,7 @@ interface RouteRun {
   readonly targetFinishSec: number | null;
   /** Profile for splits and projections: the ghost when a target exists, else the reference. */
   readonly target: TimeProfile;
-  readonly matcher: RouteMatcher;
+  readonly matcher: RouteMatcher | null;
   readonly splits: SplitTracker;
   readonly perf: PerformanceTracker;
   readonly climbTracker: ClimbTracker;
@@ -125,7 +135,7 @@ const clamp = (x: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, x
 const reading = (advantage: number): ComparisonReading => ({ advantage, status: statusOf(advantage) });
 
 export class RunSession {
-  private readonly mode: 'record' | 'route';
+  private readonly mode: SessionMode;
   private readonly clock = new RunClock();
   /** Stop detection when auto-pause is on; its spans are left out of run time like manual pauses. */
   private readonly autoPause: AutoPause | null;
@@ -150,11 +160,13 @@ export class RunSession {
   /** Run time (s) of each active fix, aligned with activeDist (for best efforts). */
   private readonly activeRunSec: number[] = [];
   private readonly km = new KmSplitTracker();
+  /** Run time at each distance run, in every mode: what a later race by distance runs against. */
+  private readonly track = new DistanceTrack();
 
   constructor(config: SessionConfig) {
     this.mode = config.mode;
     this.autoPause = config.autoPause ? new AutoPause() : null;
-    this.route = config.mode === 'route' ? createRouteRun(config) : null;
+    this.route = config.mode === 'route' ? createRouteRun(config) : config.mode === 'distance' ? createDistanceRun(config) : null;
     this.primary = this.route?.ghost && config.primary !== 'baseline' ? 'ghost' : 'baseline';
   }
 
@@ -179,7 +191,7 @@ export class RunSession {
     if (e.type === 'resume') {
       this.distance.reset();
       this.pace.reset();
-      this.route?.matcher.resetMotion();
+      this.route?.matcher?.resetMotion();
     } else if (e.type === 'finish') {
       this.nowMs = this.clock.endedAt;
       this.autoPause?.interrupt(this.clock.endedAt as number);
@@ -232,6 +244,14 @@ export class RunSession {
     const r = this.route;
     if (!r || (kind === 'ghost' && !r.ghost)) return null;
     return gapTrail(kind === 'ghost' ? r.ghostSeries : r.baselineSeries);
+  }
+
+  /**
+   * Run time vs distance run over the whole run so far (pauses left out), in every mode; null before any
+   * distance. See DistanceTrack.
+   */
+  distanceProfile(): TimeProfile | null {
+    return this.track.profile();
   }
 
   /** Summary of the run so far (normally called after the finish event). Throws before the start. */
@@ -339,7 +359,10 @@ export class RunSession {
     this.activeDist.push(total);
     this.activeRunSec.push(runSec);
     this.km.push(total, runSec);
-    if (this.route) this.matchFix(this.route, fix, runSec, total);
+    this.track.push(total, runSec);
+    const r = this.route;
+    if (r?.matcher) this.matchFix(r, r.matcher, fix, runSec, total);
+    else if (r) this.distanceFix(r, total, runSec);
   }
 
   /** Moving when the reported (Doppler) speed is ≥ MOVING_SPEED; without one, while there is a current pace. */
@@ -348,14 +371,47 @@ export class RunSession {
     return this.pace.current(runSec) !== null;
   }
 
-  private matchFix(r: RouteRun, fix: GpsFix, runSec: number, distance: number): void {
+  /**
+   * Distance mode: the fix is a reading at progress = min(distance run, length). The first with distance
+   * ≥ length ends the race, at the run time interpolated between it and the previous reading.
+   */
+  private distanceFix(r: RouteRun, total: number, runSec: number): void {
+    if (r.finishedSec !== null) return; // frozen at the finish; the run records on
+    const prev = r.lastOn ?? { progress: 0, runSec };
+    const done = total >= r.length;
+    const progress = Math.min(total, r.length);
+    r.sawFix = true;
+    r.match = { state: 'onRoute', progress, offset: null, atFinish: done };
+    if (!done) {
+      r.lastOn = { progress, runSec };
+      this.recordSplits(r, r.splits.update(prev.progress, prev.runSec, progress, runSec));
+      r.perf.push(runSec, progress);
+      r.profileD.push(progress);
+      r.profileT.push(runSec);
+      this.compare(r, progress, runSec);
+      return;
+    }
+    const span = total - prev.progress;
+    // the crossing, between the previous reading and this fix (s)
+    const finishedSec = span > 0 ? prev.runSec + ((r.length - prev.progress) / span) * (runSec - prev.runSec) : runSec;
+    r.lastOn = { progress: r.length, runSec: finishedSec };
+    this.recordSplits(r, r.splits.update(prev.progress, prev.runSec, r.length, finishedSec));
+    r.perf.push(finishedSec, r.length);
+    r.profileD.push(r.length);
+    r.profileT.push(finishedSec);
+    r.finishedSec = finishedSec;
+    this.compare(r, r.length, finishedSec);
+    r.projected = finishedSec;
+  }
+
+  private matchFix(r: RouteRun, matcher: RouteMatcher, fix: GpsFix, runSec: number, distance: number): void {
     if (r.finishedSec !== null) return; // frozen at the route finish
     if (r.prevFixRunSec !== null && r.match.state === 'offRoute') r.offRouteSec += runSec - r.prevFixRunSec;
     r.prevFixRunSec = runSec;
     // As a 1 Hz tick would have: a fix after > lostAfterSec of silence finds the matcher 'lost', so it
     // re-acquires. Done here rather than in tick() so that matching depends on the events alone.
-    r.matcher.noteTime(fix.t);
-    const m = r.matcher.update(fix, runSec);
+    matcher.noteTime(fix.t);
+    const m = matcher.update(fix, runSec);
     r.match = m;
     r.sawFix = true;
     if (!isMatched(m, fix)) return;
@@ -495,6 +551,7 @@ function createRouteRun(config: SessionConfig): RouteRun {
   const interval = config.checkpointInterval ?? checkpointInterval(length);
   const matcher = new RouteMatcher(route.geometry);
   return {
+    kind: 'route',
     geometry: route.geometry,
     climbs: route.climbs,
     length,
@@ -508,6 +565,51 @@ function createRouteRun(config: SessionConfig): RouteRun {
     climbTracker: new ClimbTracker(route.climbs, config.climbBests ?? []),
     previousBestSec: config.routeBestSec != null && config.routeBestSec > 0 ? config.routeBestSec : null,
     match: matcher.current(),
+    sawFix: false,
+    prevFixRunSec: null,
+    lastOn: null,
+    leadInM: null,
+    recent: [],
+    baseline: null,
+    ghostReading: null,
+    required: null,
+    projected: null,
+    lastSplit: null,
+    lastClimb: null,
+    finishedSec: null,
+    profileD: [],
+    profileT: [],
+    baselineSeries: [],
+    ghostSeries: [],
+    offRouteSec: 0,
+  };
+}
+
+/** A race by distance against `config.reference` (run time vs distance run), ending at its last distance. */
+function createDistanceRun(config: SessionConfig): RouteRun {
+  const { reference } = config;
+  if (!reference || reference.d.length < 2) throw new Error('RunSession: distance mode needs a reference profile');
+  const length = reference.d[reference.d.length - 1];
+  if (!(length > 0)) throw new RangeError('RunSession: the reference has no distance');
+  const targetFinishSec = config.targetFinishSec ?? null;
+  const ghost = targetFinishSec !== null ? ghostProfile(reference, targetFinishSec, config.negativeSplitPercent ?? 0) : null;
+  const target = ghost ?? reference;
+  const interval = config.checkpointInterval ?? checkpointInterval(length);
+  return {
+    kind: 'distance',
+    geometry: null,
+    climbs: [],
+    length,
+    reference,
+    ghost,
+    targetFinishSec,
+    target,
+    matcher: null,
+    splits: new SplitTracker(buildCheckpoints(length, target, reference, interval)),
+    perf: new PerformanceTracker(target),
+    climbTracker: new ClimbTracker([], []),
+    previousBestSec: null,
+    match: { state: 'acquiring', progress: 0, offset: null, atFinish: false },
     sawFix: false,
     prevFixRunSec: null,
     lastOn: null,

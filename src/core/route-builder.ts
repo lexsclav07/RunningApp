@@ -37,6 +37,26 @@ export function computeRunProfile(
 }
 
 /**
+ * A run's time at each distance run (see DistanceTrack), replayed with the run's own auto-pause setting:
+ * the opponent of a race by distance. Null when the run covered no distance.
+ */
+export function computeDistanceProfile(events: readonly SessionEvent[], opts: { autoPause?: boolean } = {}): TimeProfile | null {
+  return RunSession.replay({ mode: 'record', autoPause: opts.autoPause }, events).distanceProfile();
+}
+
+/**
+ * The Anywhere opponent: the stored fit on Sam's own route when present, else his whole run. When the
+ * file's route fitted his run, the race is that route from start to finish (route progress → his run
+ * time), so a cool-down or a walk home after his finish is never part of it; otherwise it is his whole
+ * run by distance. `summary` is his home row's summary, `autoPause` his run's own flag.
+ */
+export function anywhereReference(ghost: { summary: RunSummary | null; events: readonly SessionEvent[]; autoPause: boolean }): TimeProfile | null {
+  const fitted = ghost.summary?.route;
+  if (fitted?.completed) return fitted.profile;
+  return computeDistanceProfile(ghost.events, { autoPause: ghost.autoPause });
+}
+
+/**
  * Turns a recording into a route:
  * 1. geometry from the fixes of active time (`buildRouteGeometry`), climbs from its elevation;
  * 2. the recording replayed in route mode against that geometry, with a placeholder reference, which

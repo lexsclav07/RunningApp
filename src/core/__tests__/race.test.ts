@@ -63,6 +63,18 @@ describe('raceResult', () => {
   });
 });
 
+describe('raceResult in a race by distance', () => {
+  it('gives a result for a finished distance race and null when stopped short', () => {
+    expect(raceResult({ mode: 'distance', summary: summary({ baselineFinalAdvantage: 12 }) })).toEqual({
+      against: 'reference',
+      outcome: 'won',
+      marginSec: 12,
+    });
+    expect(raceResult({ mode: 'distance', summary: summary({ baselineFinalAdvantage: -6 }) })?.outcome).toBe('lost');
+    expect(raceResult({ mode: 'distance', summary: summary({ completed: false, finishSec: null, baselineFinalAdvantage: -41 }) })).toBeNull();
+  });
+});
+
 describe('raceTally', () => {
   it('counts the outcomes, leaving out runs without a result', () => {
     const won = raced({ ghostFinalAdvantage: 8 });

@@ -1,4 +1,4 @@
-import type { RunSummary } from './types';
+import type { RunSummary, SessionMode } from './types';
 
 /** Final gaps smaller than this (s) are a tie. */
 export const DEAD_HEAT_SEC = 0.5;
@@ -12,10 +12,11 @@ export interface RaceResult {
 }
 
 /**
- * The result of a run that completed its route with a comparison, else null. Recordings have none: once
- * saved as a route, their summary measures them against themselves.
+ * The result of a run that completed its route (or, in distance mode, reached the reference's distance)
+ * with a comparison, else null. Recordings have none: once saved as a route, their summary measures them
+ * against themselves.
  */
-export function raceResult(run: { mode: 'record' | 'route'; summary: RunSummary | null }): RaceResult | null {
+export function raceResult(run: { mode: SessionMode; summary: RunSummary | null }): RaceResult | null {
   const r = run.summary?.route;
   if (run.mode === 'record' || !r?.completed) return null;
   const marginSec = r.ghostFinalAdvantage ?? r.baselineFinalAdvantage;

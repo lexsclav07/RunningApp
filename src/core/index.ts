@@ -4,6 +4,7 @@ export * from './geo';
 export * from './format';
 export * from './filter';
 export * from './distance';
+export * from './distance-race';
 export * from './pace';
 export * from './sim/prng';
 export * from './sim/routes';
