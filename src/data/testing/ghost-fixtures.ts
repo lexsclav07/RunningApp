@@ -26,8 +26,12 @@ export function ghostText(opts: {
   routeName?: string | null;
   simulated?: boolean;
   autoPause?: boolean;
+  /** Where the runner stood still (simulateRun's stops). */
+  stops?: { atSec: number; durationSec: number }[];
 }): string {
-  const events = toEvents(simulateRun(opts.shape, { speed: () => opts.speed ?? 3.5, startMs: opts.startMs, seed: opts.seed }).fixes);
+  const events = toEvents(
+    simulateRun(opts.shape, { speed: () => opts.speed ?? 3.5, startMs: opts.startMs, seed: opts.seed, stops: opts.stops }).fixes,
+  );
   const autoPause = opts.autoPause ?? false;
   const routeName = opts.routeName === undefined ? 'Canal Path' : opts.routeName;
   // the route is the sender's own recording of this run, so the run always fits it

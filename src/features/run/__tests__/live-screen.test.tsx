@@ -58,6 +58,7 @@ function live(o: { run?: Partial<ControllerState>; snap?: Partial<LiveSnapshot>;
     referenceFinishSec: 1538,
     targetFinishSec: 1498,
     opponent: 'reference',
+    friend: null,
     snapshot: {
       phase: 'running',
       mode: o.route === null ? 'record' : 'route',

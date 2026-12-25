@@ -4,17 +4,17 @@ import { Alert, StyleSheet, View } from 'react-native';
 
 import { formatClock, formatFinish, targetFinishOrNull, type ComparisonMode, type GpsQuality } from '@/core';
 import { sampleRouteShape, startSimulatedRun } from '@/dev/sample-data';
-import { setTarget } from '@/data';
+import { setTarget, type GhostItem } from '@/data';
 import { RaceCard, RecordCard, ghostFooter } from '@/features/run/RaceCard';
 import { alwaysAskedIn, ensureRunPermissions } from '@/features/run/permissions';
 import { useWarmup } from '@/features/run/use-warmup';
 import { runController } from '@/state/controller-instance';
-import { useMutation, useRoute, useRoutes, useRunRecord, useRuns, useSettings } from '@/state/data-store';
+import { useGhosts, useMutation, useRoute, useRoutes, useRunRecord, useRuns, useSettings } from '@/state/data-store';
 import { opponentRunId, type Opponent } from '@/state/opponent';
 import { setPendingStart } from '@/state/pending-start';
 import type { StartRunOptions } from '@/state/run-controller';
 import { resolveStartRequest, takeStartRequest, useStartRequest, type StartRequest } from '@/state/start-link';
-import { selectRoute, setRunMode, useRunMode, useSelectedRouteId, type RunMode } from '@/state/selection';
+import { getSelection, selectRoute, setRunMode, useRunMode, useSelectedRouteId, type RunMode } from '@/state/selection';
 import { useRun } from '@/state/use-run';
 import { Button, Icon, ListRow, ListSection, Screen, SectionHeader, SegmentedControl, Text, space, useTheme } from '@/ui';
 
@@ -98,13 +98,14 @@ export default function RunSetup() {
 
   // a start link (Shortcuts, Action button): start that run once routes and settings are loaded
   const request = useStartRequest();
-  const onStartLink = useEffectEvent(async (req: StartRequest, list: { id: string; name: string }[]) => {
+  const onStartLink = useEffectEvent(async (req: StartRequest, list: { id: string; name: string }[], ghostList: GhostItem[]) => {
     // an interrupted run comes first: the app reopens it at launch; later links show it
     if (await runController.recover()) {
       if (!req.initial) router.push('/live');
       return;
     }
-    const target = resolveStartRequest(list, req, selectedId);
+    // what the Run tab shows: a friend's ghost on its route, or Anywhere against the chosen ghost
+    const target = resolveStartRequest(list, req, selectedId, { ...getSelection(), ghosts: ghostList });
     if ('error' in target) {
       Alert.alert('Can’t Start Run', target.error);
       return;
@@ -112,18 +113,22 @@ export default function RunSetup() {
     if (target.mode === 'route') {
       selectRoute(target.routeId);
       setRunMode('route');
-      await start(false, { opts: { mode: 'route', routeId: target.routeId }, title: target.title });
+      await start(false, { opts: { mode: 'route', routeId: target.routeId, friendGhostId: target.friendGhostId }, title: target.title });
+    } else if (target.mode === 'distance') {
+      setRunMode('anywhere');
+      await start(false, { opts: { mode: 'distance', friendGhostId: target.friendGhostId }, title: target.title });
     } else {
       setRunMode('record');
       await start(false, { opts: { mode: 'record' }, title: target.title });
     }
   });
+  const { data: ghosts } = useGhosts();
   useEffect(() => {
-    if (!request || !routes || !settings) return;
+    if (!request || !routes || !settings || !ghosts) return;
     const req = takeStartRequest();
     // after this render, as a response to the link (an external event), not during the effect
-    if (req) void Promise.resolve().then(() => onStartLink(req, routes));
-  }, [request, routes, settings]);
+    if (req) void Promise.resolve().then(() => onStartLink(req, routes, ghosts));
+  }, [request, routes, settings, ghosts]);
 
   const setCompare = (m: ComparisonMode) => route && mutate((db) => setTarget(db, route.id, route.target, m));
 

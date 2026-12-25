@@ -16,6 +16,7 @@ jest.mock('@/state/data-store', () => ({
   useRoute: (id?: string) => ({ data: id !== undefined && id === mockDb.route?.id ? mockDb.route : undefined }),
   useRuns: () => ({ data: mockDb.runs }),
   useRunRecord: (id?: string) => ({ data: mockDb.runs.find((r) => r.id === id) }),
+  useGhosts: () => ({ data: [] }),
   useSettings: () => [mockSettings, mockSaveSettings],
   useMutation: () => jest.fn(),
 }));

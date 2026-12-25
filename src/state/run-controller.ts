@@ -2,7 +2,9 @@ import {
   CueEngine,
   PassDetector,
   RunSession,
+  UNNAMED_SENDER,
   finishTime,
+  possessive,
   gapScale,
   primaryReading,
   checkpointInterval as autoCheckpointInterval,
@@ -27,11 +29,17 @@ import {
   createActiveRun,
   discardRun,
   getActiveRun,
+  getAnywhereReference,
+  getFriend,
+  getGhost,
   getRoute,
+  getRun,
   getRunProfile,
   getSettings,
+  isFriendRun,
   listRuns,
   newId,
+  setReferenceRun,
   setRunConfig,
   type PersistedRunConfig,
   type RunSource,
@@ -41,6 +49,7 @@ import {
 
 import { countedRuns } from './counted-runs';
 import { opponentRunId, type Opponent } from './opponent';
+import { anywhereTitle } from './start-link';
 
 export type TapKind = 'start' | 'pause' | 'resume' | 'finish';
 
@@ -79,14 +88,22 @@ export interface ControllerState {
   referenceFinishSec: number | null;
   /** The ghost's target finish time (s); null without a target. Known before the first reading. */
   targetFinishSec: number | null;
-  /** The earlier run this route run races; null in record mode. */
+  /** The earlier run of yours this route run races; null in record mode and in a friend race. */
   opponent: Opponent | null;
+  /**
+   * The friend this run races (on a route or Anywhere), with their current name, their time and distance
+   * raced, and their ghost's id (the ghost can't be deleted during the run); null otherwise.
+   */
+  friend: { ghostId: string; name: string; finishSec: number; distance: number; simulated: boolean } | null;
   snapshot: LiveSnapshot | null;
 }
 
 export interface StartRunOptions {
-  mode: 'record' | 'route';
+  /** 'distance' races a friend's ghost by distance anywhere ("Anywhere" on screen). */
+  mode: 'record' | 'route' | 'distance';
   routeId?: string;
+  /** A friend's ghost (its ghost id): with 'route' its placement on routeId; with 'distance' required. */
+  friendGhostId?: string;
   /** Ghost target finish time (s); undefined = use the route's saved target; null = no ghost. */
   targetFinishSec?: number | null;
   /** Ghost negative split (%); undefined = the route's saved target pacing. */
@@ -112,19 +129,23 @@ const IDLE: ControllerState = {
   referenceFinishSec: null,
   targetFinishSec: null,
   opponent: null,
+  friend: null,
   snapshot: null,
 };
 
-/** The cue engine's options from the Feedback settings. */
-export function cueOptions(settings: Settings): CueOptions {
+/** The cue engine's options from the Feedback settings, naming the friend raced, if any. */
+export function cueOptions(settings: Settings, friendName?: string | null): CueOptions {
   return {
     thresholdSec: settings.cueThresholdSec,
     cooldownSec: settings.cueCooldownSec,
     checkpoints: settings.cueSplits,
     statusChanges: settings.cueStatusChanges,
     hills: settings.cueHills,
+    ...(friendName ? { opponentName: friendName } : {}),
   };
 }
+
+const GHOST_GONE = 'That ghost is no longer here.';
 
 /** Events are written at least this often (s) and whenever this many are pending. */
 const FLUSH_INTERVAL_SEC = 5;
@@ -139,6 +160,8 @@ interface Active {
   session: RunSession;
   persisted: PersistedRunConfig;
   routeName: string;
+  /** The friend raced, by their name now (it was captured at the start too, in persisted.friend). */
+  friendName: string | null;
   settings: Settings;
   cues: CueEngine;
   pending: SessionEvent[];
@@ -190,15 +213,27 @@ export class RunController {
         source,
         autoPause: settings.autoPause,
       };
-      if (opts.mode === 'route') {
+      if (opts.mode === 'distance') {
+        persisted = await this.distanceRace(db, persisted, opts.friendGhostId);
+      } else if (opts.mode === 'route') {
         if (!opts.routeId) throw new Error('Choose a route first.');
         const route = await getRoute(db, opts.routeId);
         if (!route) throw new Error('That route no longer exists.');
         const opponent = opts.opponent ?? 'reference';
-        const referenceRunId = opponentRunId(route, await listRuns(db, { routeId: route.id, status: 'completed' }), opponent);
+        let referenceRunId: string;
+        if (opts.friendGhostId !== undefined) {
+          const ghost = await getGhost(db, opts.friendGhostId);
+          if (!ghost) throw new Error(GHOST_GONE);
+          const placement = ghost.placements.find((p) => p.routeId === route.id);
+          if (!placement) throw new Error(`${possessive(ghost.friendName)} ghost isn’t on this route any more.`);
+          referenceRunId = placement.runId;
+        } else {
+          referenceRunId = opponentRunId(route, await listRuns(db, { routeId: route.id, status: 'completed' }), opponent);
+        }
         const reference = await getRunProfile(db, referenceRunId);
         if (!reference) throw new Error('This route has no usable reference run.');
         const refFinish = finishTime(reference);
+        const raced = await getRun(db, referenceRunId);
         // without an explicit target, the route's saved target applies unless it compares with the reference only
         const target =
           opts.targetFinishSec !== undefined
@@ -207,17 +242,39 @@ export class RunController {
               ? targetFinishOrNull(refFinish, route.target)
               : null;
         const leadWith: PrimaryComparison = route.comparisonMode === 'ghost' ? 'ghost' : settings.defaultPrimary;
-        persisted = {
-          ...persisted,
-          routeId: route.id,
-          referenceRunId,
-          opponent,
-          targetFinishSec: target,
-          negativeSplitPercent: target !== null ? (opts.negativeSplitPercent ?? route.target?.negativeSplitPercent ?? 0) : 0,
-          primary: opts.primary ?? (target !== null ? leadWith : 'baseline'),
-        };
+        persisted =
+          raced && isFriendRun(raced)
+            ? {
+                // a race is a friend race when the run raced is a friend's, whatever chose it (on a route made
+                // from Sam's ghost, the reference is Sam). You race Sam as Sam ran: no target, no compare. The
+                // explicit null keeps the route's saved target off his time.
+                ...persisted,
+                routeId: route.id,
+                referenceRunId,
+                opponent: 'friend',
+                friend: {
+                  ghostId: raced.ghostId ?? '',
+                  friendId: raced.friendId ?? '',
+                  name: (raced.friendId ? (await getFriend(db, raced.friendId))?.name : undefined) ?? UNNAMED_SENDER,
+                  finishSec: refFinish,
+                  distance: route.geometry.length,
+                  simulated: raced.config.source === 'simulated',
+                },
+                targetFinishSec: null,
+                negativeSplitPercent: 0,
+                primary: 'baseline',
+              }
+            : {
+                ...persisted,
+                routeId: route.id,
+                referenceRunId,
+                opponent,
+                targetFinishSec: target,
+                negativeSplitPercent: target !== null ? (opts.negativeSplitPercent ?? route.target?.negativeSplitPercent ?? 0) : 0,
+                primary: opts.primary ?? (target !== null ? leadWith : 'baseline'),
+              };
       }
-      const { config, routeName } = await this.sessionConfig(db, persisted);
+      const { config, routeName, friendName } = await this.sessionConfig(db, persisted);
       const runId = newId();
       const startedAt = this.deps.now();
       const session = new RunSession(config);
@@ -226,7 +283,7 @@ export class RunController {
       await createActiveRun(db, { id: runId, startedAt, config: persisted });
       try {
         await appendEvents(db, runId, [start]);
-        this.active = this.makeActive(runId, session, config, persisted, routeName, settings, startedAt);
+        this.active = this.makeActive(runId, session, config, persisted, { routeName, friendName }, settings, startedAt);
         this.startTicking();
         await this.startLocation();
       } catch (e) {
@@ -283,7 +340,9 @@ export class RunController {
       await this.flush();
       const summary = a.session.summary();
       const db = await this.deps.db();
+      // in distance mode finish_sec is the crossing (null when not reached) and distance_m your whole run
       await completeRun(db, a.runId, summary, a.persisted.routeId);
+      await this.autoReference(db, a, summary).catch(() => undefined); // the run is saved either way
       this.deps.feedback.tap('finish', a.settings);
       this.safe(() => this.deps.liveActivity.end(this.payload()));
       await this.teardown();
@@ -367,12 +426,12 @@ export class RunController {
     }
     const settings = await getSettings(db);
     const persisted = found.run.config;
-    const { config, routeName } = await this.sessionConfig(db, persisted);
+    const { config, routeName, friendName } = await this.sessionConfig(db, persisted);
     const session = RunSession.replay(config, found.events);
     session.setPrimary(persisted.primary);
     const lastFixT = found.events.reduce((m, e) => (e.type === 'fix' ? Math.max(m, e.fix.t) : m), -Infinity);
     const now = this.deps.now();
-    const a = this.makeActive(found.run.id, session, config, persisted, routeName, settings, now);
+    const a = this.makeActive(found.run.id, session, config, persisted, { routeName, friendName }, settings, now);
     this.active = a;
     a.lastFixT = lastFixT;
     // the replayed cue state starts fresh; prime it so past events are not announced again
@@ -394,9 +453,66 @@ export class RunController {
     return true;
   }
 
-  private async sessionConfig(db: SqlDb, p: PersistedRunConfig): Promise<{ config: SessionConfig; routeName: string }> {
+  /**
+   * The persisted Anywhere race for a friend's ghost: Sam's ghost by its id, raced by distance with your
+   * auto-pause setting for your run (his flag comes from his row). Its friend is captured now, with his
+   * time and distance from the Anywhere reference (the stored fit on his own route, or his whole run).
+   */
+  private async distanceRace(db: SqlDb, base: PersistedRunConfig, ghostId: string | undefined): Promise<PersistedRunConfig> {
+    if (ghostId === undefined) throw new Error('Choose a friend’s ghost first.');
+    const ghost = await getGhost(db, ghostId);
+    if (!ghost) throw new Error(GHOST_GONE);
+    const reference = await getAnywhereReference(db, ghostId);
+    if (!reference || !ghost.anywhere) throw new Error(`${possessive(ghost.friendName)} ghost is too short to race.`);
+    return {
+      mode: 'distance',
+      routeId: null,
+      referenceRunId: ghost.homeRunId,
+      opponent: 'friend',
+      friend: {
+        ghostId,
+        friendId: ghost.friendId,
+        name: ghost.friendName,
+        finishSec: finishTime(reference),
+        distance: reference.d[reference.d.length - 1],
+        simulated: ghost.simulated,
+      },
+      targetFinishSec: null,
+      primary: 'baseline',
+      checkpointInterval: base.checkpointInterval,
+      source: base.source,
+      autoPause: base.autoPause,
+    };
+  }
+
+  /**
+   * The session for a persisted run, at the start and again at recovery, so both race the same numbers.
+   * The distance branch comes before the recording one: a recovered Anywhere race (which has no route)
+   * must never become a recording.
+   */
+  private async sessionConfig(
+    db: SqlDb,
+    p: PersistedRunConfig,
+  ): Promise<{ config: SessionConfig; routeName: string; friendName: string | null }> {
     const autoPause = p.autoPause ?? false;
-    if (p.mode === 'record' || !p.routeId) return { config: { mode: 'record', autoPause }, routeName: 'New route' };
+    // the friend's name now, or as captured at the start if they've gone
+    const friendName = p.friend ? ((await getFriend(db, p.friend.friendId))?.name ?? p.friend.name) : null;
+    if (p.mode === 'distance') {
+      const reference = p.friend ? await getAnywhereReference(db, p.friend.ghostId) : null;
+      if (!reference) throw new Error('The ghost this run races is missing.');
+      return {
+        routeName: anywhereTitle(friendName ?? UNNAMED_SENDER),
+        friendName,
+        config: {
+          mode: 'distance',
+          reference,
+          autoPause,
+          primary: 'baseline',
+          checkpointInterval: p.checkpointInterval ?? autoCheckpointInterval(reference.d[reference.d.length - 1]),
+        },
+      };
+    }
+    if (p.mode === 'record' || !p.routeId) return { config: { mode: 'record', autoPause }, routeName: 'New route', friendName: null };
     const route = await getRoute(db, p.routeId);
     const reference = p.referenceRunId ? await getRunProfile(db, p.referenceRunId) : null;
     if (!route || !reference) throw new Error('The route or its reference run is missing.');
@@ -406,6 +522,7 @@ export class RunController {
     const finishes = history.flatMap((r) => (r.finishSec !== null && r.finishSec > 0 ? [r.finishSec] : []));
     return {
       routeName: route.name,
+      friendName,
       config: {
         mode: 'route',
         route: { geometry: route.geometry, climbs: route.climbs },
@@ -421,12 +538,25 @@ export class RunController {
     };
   }
 
+  /**
+   * After your first completed GPS run on a route whose reference is a friend's ghost (one made from Sam's
+   * ghost), that run becomes the route's reference: "Reference" is then your own ghost, and Sam stays under
+   * Friends' Ghosts. The baseline, the route's original run, stays Sam's.
+   */
+  private async autoReference(db: SqlDb, a: Active, summary: RunSummary): Promise<void> {
+    const routeId = a.persisted.routeId;
+    if (a.persisted.mode !== 'route' || routeId === null || a.persisted.source !== 'gps' || !summary.route?.completed) return;
+    const route = await getRoute(db, routeId);
+    const reference = route ? await getRun(db, route.referenceRunId) : null;
+    if (reference && isFriendRun(reference)) await setReferenceRun(db, routeId, a.runId);
+  }
+
   private makeActive(
     runId: string,
     session: RunSession,
     config: SessionConfig,
     persisted: PersistedRunConfig,
-    routeName: string,
+    names: { routeName: string; friendName: string | null },
     settings: Settings,
     now: number,
   ): Active {
@@ -434,9 +564,10 @@ export class RunController {
       runId,
       session,
       persisted,
-      routeName,
+      routeName: names.routeName,
+      friendName: names.friendName,
       settings,
-      cues: new CueEngine(cueOptions(settings)),
+      cues: new CueEngine(cueOptions(settings, names.friendName)),
       pending: [],
       lastFlushMs: now,
       lastFixT: -Infinity,
@@ -518,7 +649,7 @@ export class RunController {
 
   private payload(): LiveActivityPayload {
     const a = this.active as Active;
-    return toLiveActivityPayload(a.session.snapshot(), a.routeName);
+    return toLiveActivityPayload(a.session.snapshot(), a.routeName, a.friendName);
   }
 
   private publish(): void {
@@ -539,13 +670,23 @@ export class RunController {
       routeName: a.routeName,
       source: a.persisted.source,
       tracking: a.tracking,
-      hasBaselineAndGhost: snap.route !== null && snap.route.ghost !== null,
+      // a friend race has no target, so no ghost to switch to
+      hasBaselineAndGhost: !a.persisted.friend && snap.route !== null && snap.route.ghost !== null,
       trail,
       gapScale: gapScale(trail ?? { maxAhead: 0, maxBehind: 0 }, advantage),
       lastPass: a.lastPass,
       referenceFinishSec: a.referenceFinishSec,
       targetFinishSec: a.persisted.targetFinishSec,
       opponent: a.persisted.mode === 'route' && a.persisted.opponent !== 'friend' ? (a.persisted.opponent ?? 'reference') : null,
+      friend: a.persisted.friend
+        ? {
+            ghostId: a.persisted.friend.ghostId,
+            name: a.friendName ?? a.persisted.friend.name,
+            finishSec: a.persisted.friend.finishSec,
+            distance: a.persisted.friend.distance,
+            simulated: a.persisted.friend.simulated,
+          }
+        : null,
       snapshot: snap,
     };
     this.emit();

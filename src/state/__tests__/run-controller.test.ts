@@ -14,28 +14,36 @@ import {
   simulateRun,
   toEvents,
   twoHills,
+  raceResult,
   type GpsFix,
   type LiveActivityPayload,
+  type RunSummary,
+  type SessionEvent,
 } from '@/core';
 import {
   DEFAULT_SETTINGS,
+  addGhost,
   appendEvents,
   completeRun,
   createActiveRun,
   createRouteFromRun,
+  deleteRun,
   getActiveRun,
+  getGhost,
   getRoute,
   getRun,
   getRunEvents,
+  getUnsavedRecordingId,
   listRuns,
   saveSettings,
   setTarget,
   type RunSource,
   type SqlDb,
 } from '@/data';
+import { additionFor, ghostText, parsedGhost } from '@/data/testing/ghost-fixtures';
 import { openNodeDb } from '@/data/testing/node-sqlite';
 
-import { RunController, cueOptions, type RunControllerDeps } from '../run-controller';
+import { RunController, cueOptions, type ControllerState, type RunControllerDeps, type StartRunOptions } from '../run-controller';
 
 const T0 = 1_800_000_000_000;
 const ROUTE = makeRoute('loop', { length: 1500, elevation: twoHills(1500) });
@@ -745,5 +753,359 @@ describe('RunController', () => {
     const route = (await getRoute(db, routeId))!;
     expect(hillBest).not.toBeNull();
     expect(hillBest).toBeCloseTo(climbBests([recording.summary!.route!.profile], route.climbs)[0]!, 6);
+  });
+});
+
+// ---- racing a friend's ghost ----
+
+const DAY = 86_400_000;
+const LONG = makeRoute('loop', { length: 4000, elevation: twoHills(4000) });
+/** Your streets for the Anywhere race: far from Sam's, and longer than his run. */
+const ELSEWHERE = makeRoute('outAndBack', { length: 5000, origin: { lat: 40.7128, lon: -74.006 } });
+
+/** Sam's ghost (sent with his own recording of `shape` as its route), placed on `routeIds` that it fits. */
+async function samGhost(
+  routeIds: string[],
+  opts: { id?: string; shape?: typeof ROUTE; speed?: number; autoPause?: boolean; stops?: { atSec: number; durationSec: number }[]; addRoute?: boolean } = {},
+) {
+  const parsed = parsedGhost(
+    ghostText({ shape: opts.shape ?? ROUTE, startMs: T0 - 2 * DAY, seed: 21, speed: opts.speed ?? 3.3, id: opts.id ?? 'sam-run-1', autoPause: opts.autoPause, stops: opts.stops }),
+    T0,
+  );
+  const routes = (await Promise.all(routeIds.map((id) => getRoute(db, id)))).filter((r) => r !== null);
+  return addGhost(db, additionFor(parsed, routes, { addRoute: opts.addRoute }), T0 - DAY);
+}
+
+/** Saves your gps recording of `shape` as a route; returns its id. */
+async function seedRouteOf(shape: typeof ROUTE, id: string): Promise<string> {
+  const events = toEvents(simulateRun(shape, { speed: () => 3, startMs: T0 - 3 * DAY, seed: 13 }).fixes);
+  const config = { mode: 'record' as const, routeId: null, referenceRunId: null, targetFinishSec: null, primary: 'baseline' as const, checkpointInterval: null, source: 'gps' as const };
+  await createActiveRun(db, { id, startedAt: T0 - 3 * DAY, config });
+  await appendEvents(db, id, events);
+  await completeRun(db, id, RunSession.replay({ mode: 'record' }, events).summary());
+  const built = buildRouteFromRecording(events);
+  return (await createRouteFromRun(db, { name: 'Long loop', runId: id, geometry: built.geometry, climbs: built.climbs, profileSummary: built.summary })).id;
+}
+
+/**
+ * Feeds `steps` (fixes, pauses and resumes, in order) from `from` to `to`, as iOS delivers fixes: in small
+ * batches, with the clock at each batch's last fix, and a pause or resume tapped at its own time.
+ */
+async function drive(c: RunController, steps: readonly SessionEvent[], from: number, to: number): Promise<void> {
+  let batch: GpsFix[] = [];
+  const send = async () => {
+    if (batch.length === 0) return;
+    clock = batch[batch.length - 1].t;
+    await c.ingestFixes(batch);
+    batch = [];
+  };
+  for (let i = from; i < to; i++) {
+    const e = steps[i];
+    if (e.type === 'fix') {
+      batch.push(e.fix);
+      if (batch.length === 5) await send();
+      continue;
+    }
+    await send();
+    clock = e.t;
+    if (e.type === 'pause') await c.pause();
+    else if (e.type === 'resume') await c.resume();
+  }
+  await send();
+}
+
+/** Your run's steps: a stop at 300 s with a manual pause inside it, another stop later (auto-paused), and a minute standing at the end. */
+function yourSteps(shape: typeof ROUTE, startMs: number): SessionEvent[] {
+  const { fixes } = simulateRun(shape, {
+    speed: () => 3.1,
+    startMs,
+    seed: 17,
+    stops: [
+      { atSec: 300, durationSec: 70 },
+      { atSec: 900, durationSec: 40 },
+    ],
+  });
+  const last = fixes[fixes.length - 1];
+  const standing = Array.from({ length: 60 }, (_, i) => ({ ...last, t: last.t + (i + 1) * 1000, speed: 0 }));
+  const events = toEvents([...fixes, ...standing], { pauses: [{ fromMs: startMs + 305_000, toMs: startMs + 360_000 }] });
+  return events.filter((e) => e.type !== 'start' && e.type !== 'finish');
+}
+
+interface Raced {
+  summary: RunSummary;
+  trail: ControllerState['trail'];
+  friend: ControllerState['friend'];
+  routeName: string | null;
+  cuesAfterRecovery: string[];
+  payloadsAfterRecovery: LiveActivityPayload[];
+  finishedAtCrash: number | null;
+}
+
+/** Runs `steps` against what `start` races; with `crashAt`, the app is killed after that step and reopened. */
+async function race(start: StartRunOptions, steps: readonly SessionEvent[], crashAt: number | null): Promise<Raced> {
+  const payloads: LiveActivityPayload[] = [];
+  const watched = () => deps({ liveActivity: { start: () => undefined, update: (p) => payloads.push(p), end: () => undefined } });
+  clock = (steps[0] as { fix: GpsFix }).fix.t - 1000;
+  let c = new RunController(watched());
+  await c.startRun(start);
+  const runId = c.getSnapshot().runId!;
+  let finishedAtCrash: number | null = null;
+  let cuesAfterRecovery: string[] = [];
+  if (crashAt === null) {
+    await drive(c, steps, 0, steps.length);
+  } else {
+    await drive(c, steps, 0, crashAt);
+    finishedAtCrash = c.getSnapshot().snapshot!.route!.finishedSec;
+    // killed: what wasn't written yet is lost; iOS relaunches the app and delivers from there
+    calls = [];
+    payloads.length = 0;
+    c = new RunController(watched());
+    expect(await c.recover()).toBe(true);
+    const stored = (await getRunEvents(db, runId)).length - 1; // all but the start
+    expect(stored).toBeLessThanOrEqual(crashAt);
+    await drive(c, steps, stored, steps.length);
+    cuesAfterRecovery = calls.filter((x) => x.startsWith('cue:'));
+  }
+  const state = c.getSnapshot();
+  clock = (steps[steps.length - 1] as { fix: GpsFix }).fix.t + 5000;
+  const { summary } = await c.finish();
+  await deleteRun(db, runId); // so the next race has the same history
+  return { summary, trail: state.trail, friend: state.friend, routeName: state.routeName, cuesAfterRecovery, payloadsAfterRecovery: [...payloads], finishedAtCrash };
+}
+
+describe('racing a friend’s ghost', () => {
+  it('a friend route race starts with no target, even with a saved route target', async () => {
+    const routeId = await seedRoute('gps');
+    await setTarget(db, routeId, { kind: 'improvementSeconds', seconds: 30 }, 'both');
+    await samGhost([routeId]);
+    const ghost = (await getGhost(db, 'sam-run-1'))!;
+    const placement = ghost.placements[0];
+    const length = (await getRoute(db, routeId))!.geometry.length;
+    const friend = { ghostId: 'sam-run-1', name: 'Sam', finishSec: placement.finishSec, distance: length, simulated: false };
+
+    const c = new RunController(deps());
+    await c.startRun({ mode: 'route', routeId, friendGhostId: 'sam-run-1', source: 'gps' });
+    const persisted = (await getRun(db, c.getSnapshot().runId!))!.config;
+    expect(persisted).toMatchObject({
+      mode: 'route',
+      routeId,
+      referenceRunId: placement.runId,
+      opponent: 'friend',
+      targetFinishSec: null,
+      negativeSplitPercent: 0,
+      primary: 'baseline',
+    });
+    expect(persisted.friend).toEqual({ friendId: ghost.friendId, ...friend });
+    expect(c.getSnapshot().friend).toEqual(friend);
+    expect(c.getSnapshot()).toMatchObject({
+      mode: 'route',
+      opponent: null,
+      hasBaselineAndGhost: false,
+      targetFinishSec: null,
+      referenceFinishSec: placement.finishSec,
+      friend,
+    });
+    await feed(c, secondRun().slice(0, 200));
+    expect(c.getSnapshot().snapshot!.route!.ghost).toBeNull();
+    expect(c.getSnapshot().snapshot!.route!.baseline).not.toBeNull();
+    expect(c.getSnapshot().hasBaselineAndGhost).toBe(false);
+    await c.discard();
+
+    // racing your own ghost there still uses the route's target, and names no friend
+    const own = new RunController(deps());
+    await own.startRun({ mode: 'route', routeId, source: 'gps' });
+    expect(own.getSnapshot()).toMatchObject({ friend: null, opponent: 'reference' });
+    expect(own.getSnapshot().targetFinishSec).not.toBeNull();
+  });
+
+  it('a missing placement refuses with “Sam’s ghost isn’t on this route any more.”', async () => {
+    const routeId = await seedRoute('gps');
+    await samGhost([]);
+    const c = new RunController(deps());
+    await expect(c.startRun({ mode: 'route', routeId, friendGhostId: 'sam-run-1', source: 'gps' })).rejects.toThrow(
+      'Sam’s ghost isn’t on this route any more.',
+    );
+    await expect(c.startRun({ mode: 'route', routeId, friendGhostId: 'gone', source: 'gps' })).rejects.toThrow('That ghost is no longer here.');
+    await expect(c.startRun({ mode: 'distance', friendGhostId: 'gone', source: 'gps' })).rejects.toThrow('That ghost is no longer here.');
+    await expect(c.startRun({ mode: 'distance', source: 'gps' })).rejects.toThrow('Choose a friend’s ghost first.');
+    expect(await getActiveRun(db)).toBeNull();
+    expect(c.getSnapshot().status).toBe('idle');
+  });
+
+  it('a distance race starts, and recovers as a distance race, never a recording', async () => {
+    await samGhost([]);
+    const ghost = (await getGhost(db, 'sam-run-1'))!;
+    const friend = { ghostId: 'sam-run-1', name: 'Sam', finishSec: ghost.anywhere!.finishSec, distance: ghost.anywhere!.distance, simulated: false };
+    const c = new RunController(deps());
+    await c.startRun({ mode: 'distance', friendGhostId: 'sam-run-1', source: 'gps' });
+    expect(c.getSnapshot()).toMatchObject({
+      mode: 'distance',
+      routeId: null,
+      routeName: 'Anywhere vs Sam',
+      opponent: null,
+      hasBaselineAndGhost: false,
+      targetFinishSec: null,
+      referenceFinishSec: friend.finishSec,
+      friend,
+    });
+    const stored = (await getRun(db, c.getSnapshot().runId!))!;
+    expect(stored.mode).toBe('distance');
+    expect(stored.config).toEqual({
+      mode: 'distance',
+      routeId: null,
+      referenceRunId: ghost.homeRunId,
+      opponent: 'friend',
+      friend: { friendId: ghost.friendId, ...friend },
+      targetFinishSec: null,
+      primary: 'baseline',
+      checkpointInterval: null,
+      source: 'gps',
+      autoPause: false,
+    });
+    const far = simulateRun(makeRoute('outAndBack', { length: 2400, origin: { lat: 40.7128, lon: -74.006 } }), {
+      speed: () => 3.2,
+      startMs: T0 + 1000,
+      seed: 5,
+    }).fixes;
+    await feed(c, far.slice(0, 200));
+    const snap = c.getSnapshot().snapshot!;
+    expect(snap.mode).toBe('distance');
+    expect(snap.route).toMatchObject({ match: 'onRoute', length: friend.distance });
+
+    // killed, and reopened: the same race
+    const b = new RunController(deps());
+    expect(await b.recover()).toBe(true);
+    expect(b.getSnapshot()).toMatchObject({ mode: 'distance', routeName: 'Anywhere vs Sam', friend });
+    expect(b.getSnapshot().snapshot!.mode).toBe('distance');
+    expect(b.getSnapshot().snapshot!.route!.progress).toBeCloseTo(snap.route!.progress, 6);
+    await feed(b, far.slice(200));
+    clock += 5000;
+    const { runId, summary } = await b.finish();
+    expect(summary.route?.completed).toBe(true);
+    const done = (await getRun(db, runId))!;
+    expect(done).toMatchObject({ mode: 'distance', routeId: null, status: 'completed', finishSec: summary.route!.finishSec, distance: summary.distance });
+    expect(raceResult(done)).not.toBeNull();
+    // a race by distance isn't a recording waiting for its name
+    expect(await getUnsavedRecordingId(db)).toBeNull();
+  });
+
+  describe('recovery gives the same race (Review Focus 5)', () => {
+    it('on a route: after events 1 and 1200, and after the finish, with manual pauses and auto-pause', async () => {
+      await saveSettings(db, { autoPause: true });
+      const routeId = await seedRouteOf(LONG, 'long-rec');
+      // Sam ran with his own auto-pause on, and stood at a light
+      await samGhost([routeId], { shape: LONG, speed: 3.4, autoPause: true, stops: [{ atSec: 500, durationSec: 60 }] });
+      const steps = yourSteps(LONG, T0 + 1000);
+      expect(steps.length).toBeGreaterThan(1300);
+      const start: StartRunOptions = { mode: 'route', routeId, friendGhostId: 'sam-run-1', source: 'gps' };
+      const whole = await race(start, steps, null);
+      expect(whole.summary.route?.completed).toBe(true);
+      expect(whole.friend?.name).toBe('Sam');
+      for (const at of [1, 1200, steps.length - 30]) {
+        const r = await race(start, steps, at);
+        expect(JSON.stringify(r.summary)).toBe(JSON.stringify(whole.summary));
+        expect(r.trail).toEqual(whole.trail);
+        expect(r.friend).toEqual(whole.friend);
+        if (at === steps.length - 30) {
+          expect(r.finishedAtCrash).not.toBeNull();
+          expect(r.cuesAfterRecovery.join()).not.toMatch(/routeComplete/);
+        }
+        expect(r.payloadsAfterRecovery.length).toBeGreaterThan(0);
+        expect(r.payloadsAfterRecovery.every((p) => p.comparisonLabel === 'SAM')).toBe(true);
+      }
+    });
+
+    it('Anywhere: after events 1 and 1200, and killed after the crossing but before Finish', async () => {
+      await saveSettings(db, { autoPause: true });
+      await samGhost([], { shape: LONG, speed: 3.4, autoPause: true, stops: [{ atSec: 500, durationSec: 60 }] });
+      const steps = yourSteps(ELSEWHERE, T0 + 1000);
+      const start: StartRunOptions = { mode: 'distance', friendGhostId: 'sam-run-1', source: 'gps' };
+      const whole = await race(start, steps, null);
+      expect(whole.routeName).toBe('Anywhere vs Sam');
+      expect(whole.summary.route?.completed).toBe(true);
+      // the crossing, in step order
+      const crossing = whole.summary.route!.finishSec!;
+      const afterCrossing = steps.findIndex((e) => e.type === 'fix' && (e.fix.t - (T0 + 1000)) / 1000 > crossing + 200);
+      expect(afterCrossing).toBeGreaterThan(1200);
+      for (const at of [1, 1200, afterCrossing]) {
+        const r = await race(start, steps, at);
+        expect(JSON.stringify(r.summary)).toBe(JSON.stringify(whole.summary));
+        expect(r.trail).toEqual(whole.trail);
+        expect(r.routeName).toBe('Anywhere vs Sam');
+        if (at === afterCrossing) {
+          // recovered frozen: the race was already over
+          expect(r.finishedAtCrash).toBeCloseTo(crossing, 6);
+          expect(r.cuesAfterRecovery.join()).not.toMatch(/routeComplete/);
+        }
+        expect(r.payloadsAfterRecovery.every((p) => p.comparisonLabel === 'SAM' && p.routeName === 'Anywhere vs Sam')).toBe(true);
+      }
+    });
+  });
+
+  it('the auto-reference: your first completed GPS run on a route made from a ghost becomes its reference; a simulated one doesn’t', async () => {
+    const { newRouteId } = await samGhost([], { addRoute: true });
+    const routeId = newRouteId!;
+    const placement = (await getRoute(db, routeId))!.baselineRunId;
+    const run = (seed: number) => simulateRun(ROUTE, { speed: () => 3.1, startMs: clock + 1000, seed }).fixes;
+
+    // the route's reference is Sam's: racing it is a race against Sam
+    const sim = new RunController(deps());
+    await sim.startRun({ mode: 'route', routeId, source: 'simulated' });
+    expect(sim.getSnapshot().friend?.name).toBe('Sam');
+    await feed(sim, run(31));
+    clock += 5000;
+    await sim.finish();
+    expect((await getRoute(db, routeId))!.referenceRunId).toBe(placement);
+
+    // a GPS run that stops short doesn't either
+    const short = new RunController(deps());
+    await short.startRun({ mode: 'route', routeId, source: 'gps' });
+    await feed(short, run(32).slice(0, 100));
+    clock += 5000;
+    await short.finish();
+    expect((await getRoute(db, routeId))!.referenceRunId).toBe(placement);
+
+    const gps = new RunController(deps());
+    await gps.startRun({ mode: 'route', routeId, source: 'gps' });
+    await feed(gps, run(33));
+    clock += 5000;
+    const { runId, summary } = await gps.finish();
+    expect(summary.route?.completed).toBe(true);
+    const after = (await getRoute(db, routeId))!;
+    expect(after.referenceRunId).toBe(runId);
+    expect(after.baselineRunId).toBe(placement); // the original run stays Sam's
+
+    // from then on "Reference" is your own ghost, and a later run doesn't replace it
+    clock += DAY;
+    const next = new RunController(deps());
+    await next.startRun({ mode: 'route', routeId, source: 'gps' });
+    expect(next.getSnapshot().friend).toBeNull();
+    await feed(next, run(34));
+    clock += 5000;
+    await next.finish();
+    expect((await getRoute(db, routeId))!.referenceRunId).toBe(runId);
+  });
+
+  it('hill bests and the route best ignore friend rows', async () => {
+    const routeId = await seedRoute('gps');
+    // Sam is far faster, on the hills too
+    await samGhost([routeId], { speed: 4.5 });
+    const recording = (await listRuns(db, { routeId }))[0];
+    const c = new RunController(deps());
+    await c.startRun({ mode: 'route', routeId, source: 'gps' });
+    let hillBest: number | null = null;
+    const fixes = secondRun();
+    for (let i = 0; i < fixes.length; i += 10) {
+      await feed(c, fixes.slice(i, i + 10));
+      hillBest ??= c.getSnapshot().snapshot?.route?.upcomingClimb?.bestSec ?? null;
+    }
+    expect(c.getSnapshot().snapshot!.route!.previousBestSec).toBeCloseTo(recording.finishSec!, 6);
+    const route = (await getRoute(db, routeId))!;
+    expect(hillBest).toBeCloseTo(climbBests([recording.summary!.route!.profile], route.climbs)[0]!, 6);
+  });
+
+  it('cue options name the friend', () => {
+    expect(cueOptions(DEFAULT_SETTINGS, 'Sam').opponentName).toBe('Sam');
+    expect(cueOptions(DEFAULT_SETTINGS)).not.toHaveProperty('opponentName');
   });
 });
