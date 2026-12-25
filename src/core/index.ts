@@ -28,6 +28,7 @@ export * from './session';
 export * from './route-builder';
 export * from './names';
 export * from './ghost-fit';
+export * from './ghost-file';
 export * from './cues';
 export * from './stats';
 export * from './activity';
