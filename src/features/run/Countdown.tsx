@@ -72,7 +72,8 @@ export function Countdown({
     <View style={[styles.flex, { backgroundColor: colors.background }]}>
       <SafeAreaView style={styles.flex} edges={['top', 'bottom']}>
         <View style={styles.center}>
-          <Text variant="headline" color="secondaryLabel" numberOfLines={1}>
+          {/* "Anywhere vs Sam" or the route's name: a long friend's name shrinks rather than cut off */}
+          <Text variant="headline" color="secondaryLabel" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.3}>
             {title}
           </Text>
           <Animated.View style={{ transform: [{ scale }] }}>

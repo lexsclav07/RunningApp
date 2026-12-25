@@ -38,6 +38,14 @@ export function sampleRouteShape(): SimRoutePoint[] {
   return makeRoute('loop', { length: SAMPLE_LENGTH, elevation: twoHills(SAMPLE_LENGTH), origin: { lat: -33.8688, lon: 151.2093 } });
 }
 
+/** Past the end of an Anywhere race, so a simulated run reaches the friend's distance with some to spare (m). */
+const ANYWHERE_SPARE_M = 300;
+
+/** The path of a simulated Anywhere run: a loop `distance` + 300 m long, so it can finish the race. */
+export function anywhereShape(distance: number): SimRoutePoint[] {
+  return makeRoute('loop', { length: distance + ANYWHERE_SPARE_M, origin: { lat: -33.8688, lon: 151.2093 } });
+}
+
 /** A runner whose speed (m/s) drops on climbs and picks up a little downhill. */
 export function hillRunner(base: number): (d: number, grade: number) => number {
   return (_d, grade) => Math.min(6, Math.max(1.2, base * (grade > 0 ? 1 - 3.2 * grade : 1 - 0.8 * grade)));

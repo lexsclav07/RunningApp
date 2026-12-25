@@ -66,3 +66,12 @@ describe('Countdown', () => {
     expect(onTick.mock.calls.map((c) => c[0])).toEqual([3, 2]);
   });
 });
+
+describe('Countdown title', () => {
+  it('“Anywhere vs …” with a long name stays on one line, shrinking to fit', async () => {
+    await render(<Countdown seconds={3} title="Anywhere vs Alexandra Montgomery" onTick={jest.fn()} onDone={jest.fn()} onCancel={jest.fn()} />);
+    const title = screen.getByText('Anywhere vs Alexandra Montgomery');
+    expect(title.props.numberOfLines).toBe(1);
+    expect(title.props.adjustsFontSizeToFit).toBe(true);
+  });
+});

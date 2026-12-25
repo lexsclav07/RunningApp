@@ -18,7 +18,7 @@ import { GapHero, PausedPill } from '@/features/run/GapHero';
 import { MetricCell, topMetricSize } from '@/features/run/MetricCell';
 import { RunControls } from '@/features/run/RunControls';
 import { RunTags, StatusChips } from '@/features/run/StatusChips';
-import { ghostLabel, raceName } from '@/features/run/labels';
+import { ghostLabel, raceName, type RaceName } from '@/features/run/labels';
 import { feedbackService } from '@/services/feedback';
 import { runController } from '@/state/controller-instance';
 import { useSettings } from '@/state/data-store';
@@ -39,7 +39,8 @@ const SLOW_PACE = 600;
 function unreliableReason(s: LiveSnapshot): string | null {
   const r = s.route;
   if (!r || r.reliable) return null;
-  if (r.match === 'acquiring') return 'Head to the route start';
+  // a race by distance has no route: before its first fix it only waits for GPS
+  if (r.match === 'acquiring') return s.mode === 'distance' ? 'Waiting for GPS' : 'Head to the route start';
   if (r.match === 'offRoute') return 'Off route · comparison paused';
   if (r.match === 'lost' || s.gps.quality === 'none') return 'GPS signal lost';
   if (s.gps.quality === 'poor') return 'Weak GPS · readings may jump';
@@ -185,7 +186,10 @@ function LiveRunBody({ settings }: { settings: Settings | undefined }) {
 
   const r = s.route;
   const primary = primaryReading(s);
-  const name = raceName(primary?.kind ?? 'ghost', run.targetFinishSec !== null);
+  const friend = run.friend;
+  const name: RaceName = friend ? { friend: friend.name } : raceName(primary?.kind ?? 'ghost', run.targetFinishSec !== null);
+  // Anywhere: no route, so no route chip; at the friend's distance the race is over and the run records on
+  const anywhere = s.mode === 'distance';
   const paused = s.phase === 'paused' ? 'Paused' : s.autoPaused ? 'Auto-paused' : null;
 
   // the controller publishes idle before these return
@@ -228,9 +232,9 @@ function LiveRunBody({ settings }: { settings: Settings | undefined }) {
             <Text variant="headline" numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.7} maxFontSizeMultiplier={1.2} style={styles.name}>
               {run.routeName}
             </Text>
-            <StatusChips gps={s.gps.quality} accuracy={s.gps.accuracy} match={r?.match ?? null} />
+            <StatusChips gps={s.gps.quality} accuracy={s.gps.accuracy} match={anywhere ? null : (r?.match ?? null)} />
           </View>
-          <RunTags simulated={run.source === 'simulated'} foregroundOnly={run.tracking === 'foreground'} opponent={run.opponent} />
+          <RunTags simulated={run.source === 'simulated'} foregroundOnly={run.tracking === 'foreground'} opponent={run.opponent} friend={friend?.name} />
         </View>
 
         <View style={[styles.hero, tall && styles.tallHero]}>
@@ -238,7 +242,14 @@ function LiveRunBody({ settings }: { settings: Settings | undefined }) {
             <GapHero
               reading={primary?.reading ?? null}
               name={name}
-              label={ghostLabel({ name, targetSec: run.targetFinishSec, referenceSec: run.referenceFinishSec, opponent: run.opponent ?? 'reference' })}
+              label={ghostLabel({
+                name,
+                targetSec: run.targetFinishSec,
+                referenceSec: friend ? friend.finishSec : run.referenceFinishSec,
+                opponent: run.opponent ?? 'reference',
+                distance: anywhere && friend ? friend.distance : null,
+                simulated: friend?.simulated,
+              })}
               trail={run.trail}
               scale={run.gapScale}
               reliable={r.reliable}
@@ -246,6 +257,7 @@ function LiveRunBody({ settings }: { settings: Settings | undefined }) {
               lastPass={run.lastPass}
               runSec={s.runSec}
               paused={paused}
+              over={anywhere && r.finishedSec !== null}
               onSwitch={r.ghost && r.baseline ? () => runController.setPrimary(primary?.kind === 'ghost' ? 'baseline' : 'ghost') : undefined}
             />
           ) : (

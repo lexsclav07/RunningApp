@@ -3,7 +3,7 @@ import { describe, expect, it } from '@jest/globals';
 import type { RaceResult, RunSummary } from '@/core';
 import type { RunRecord } from '@/data';
 
-import { ghostRecordFor, lastRace, lastRaceText, raceSeries, recordText, verdict } from '../race';
+import { friendLastRaceText, ghostRecordFor, lastRace, lastRaceText, raceSeries, recordText, verdict } from '../race';
 
 const SERIES = [
   { d: 0, advantage: 0 },
@@ -39,6 +39,12 @@ describe('race wording', () => {
     expect(lastRaceText(result(-5, 'lost'))).toBe('Last race: the ghost won by 0:05');
     expect(lastRaceText(result(0, 'tie'))).toBe('Last race: dead heat');
     expect(recordText({ won: 4, lost: 2 })).toBe('4–2');
+  });
+
+  it('names the friend in the last race against their ghost', () => {
+    expect(friendLastRaceText(result(12, 'won'), 'Sam')).toBe('Last race: you beat Sam by 0:12');
+    expect(friendLastRaceText(result(-6, 'lost'), 'Sam')).toBe('Last race: Sam won by 0:06');
+    expect(friendLastRaceText(result(0.3, 'tie'), 'Sam')).toBe('Last race: dead heat with Sam');
   });
 });
 

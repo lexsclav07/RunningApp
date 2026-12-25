@@ -17,7 +17,7 @@ export function lastRace(runs: readonly RunRecord[], friendGhostId: string | nul
   let last: { run: RunRecord; result: RaceResult } | null = null;
   for (const run of runs) {
     if (last && run.startedAt <= last.run.startedAt) continue;
-    if (isFriendRun(run) || (friendGhostId === null ? isFriendRace(run) : run.config.friend?.ghostId !== friendGhostId)) continue;
+    if (isFriendRun(run) || (friendGhostId === null ? isFriendRace(run) : run.config?.friend?.ghostId !== friendGhostId)) continue;
     const result = raceResult(run);
     if (result) last = { run, result };
   }
@@ -47,6 +47,13 @@ export function verdict(r: RaceResult): string {
   if (r.outcome === 'tie') return 'Dead heat';
   const by = formatMargin(r.marginSec);
   return r.outcome === 'won' ? `You beat your ghost by ${by}` : `Your ghost won by ${by}`;
+}
+
+/** "Last race: you beat Sam by 0:12", "Last race: Sam won by 0:06", "Last race: dead heat with Sam". */
+export function friendLastRaceText(r: RaceResult, name: string): string {
+  if (r.outcome === 'tie') return `Last race: dead heat with ${name}`;
+  const by = formatMargin(r.marginSec);
+  return r.outcome === 'won' ? `Last race: you beat ${name} by ${by}` : `Last race: ${name} won by ${by}`;
 }
 
 /** "Last race: you won by 0:08", "Last race: the ghost won by 0:05", "Last race: dead heat". */

@@ -2,10 +2,10 @@ import { router } from 'expo-router';
 import { useEffect, useEffectEvent, useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
 
-import { formatClock, formatFinish, targetFinishOrNull, type ComparisonMode, type GpsQuality } from '@/core';
-import { sampleRouteShape, startSimulatedRun } from '@/dev/sample-data';
-import { setTarget, type GhostItem } from '@/data';
-import { RaceCard, RecordCard, ghostFooter } from '@/features/run/RaceCard';
+import { formatClock, formatDistance, formatFinish, targetFinishOrNull, type ComparisonMode, type GpsQuality } from '@/core';
+import { anywhereShape, sampleRouteShape, startSimulatedRun } from '@/dev/sample-data';
+import { isFriendRun, setTarget, type GhostItem } from '@/data';
+import { AnywhereCard, RaceCard, RecordCard, ghostFooter } from '@/features/run/RaceCard';
 import { alwaysAskedIn, ensureRunPermissions } from '@/features/run/permissions';
 import { useWarmup } from '@/features/run/use-warmup';
 import { runController } from '@/state/controller-instance';
@@ -13,56 +13,117 @@ import { useGhosts, useMutation, useRoute, useRoutes, useRunRecord, useRuns, use
 import { opponentRunId, type Opponent } from '@/state/opponent';
 import { setPendingStart } from '@/state/pending-start';
 import type { StartRunOptions } from '@/state/run-controller';
-import { resolveStartRequest, takeStartRequest, useStartRequest, type StartRequest } from '@/state/start-link';
-import { getSelection, selectRoute, setRunMode, useRunMode, useSelectedRouteId, type RunMode } from '@/state/selection';
+import { anywhereTitle, resolveStartRequest, takeStartRequest, useStartRequest, type StartRequest } from '@/state/start-link';
+import {
+  getSelection,
+  selectAnywhereGhost,
+  selectRoute,
+  selectRouteGhost,
+  setOpponent,
+  setRunMode,
+  useAnywhereGhostId,
+  useOpponent,
+  useRouteGhostId,
+  useRunMode,
+  useSelectedRouteId,
+  type RunMode,
+} from '@/state/selection';
 import { useRun } from '@/state/use-run';
 import { Button, Icon, ListRow, ListSection, Screen, SectionHeader, SegmentedControl, Text, space, useTheme } from '@/ui';
 
 const GPS_TEXT: Record<GpsQuality, string> = { good: 'GPS ready', fair: 'GPS fair', poor: 'GPS weak', none: 'Searching for GPS…' };
 
+/** "3 Dec": a ghost's day, as on the race card. */
+const day = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
+
+/** Race Against's value: one of your runs, or none of them while a friend's ghost is raced. */
+type RaceChoice = Opponent | 'friend';
+
 export default function RunSetup() {
   const run = useRun();
-  const { data: routes, error: routesError } = useRoutes();
+  const { data: routes, error: routesError, loading: routesLoading } = useRoutes();
+  const { data: ghosts, error: ghostsError, loading: ghostsLoading } = useGhosts();
   const selectedId = useSelectedRouteId();
   const mode = useRunMode();
+  const opponent = useOpponent();
+  const routeGhostId = useRouteGhostId();
+  const anywhereGhostId = useAnywhereGhostId();
   const [starting, setStarting] = useState(false);
   const mutate = useMutation();
   const [settings, saveSettings] = useSettings();
-  const [opponent, setOpponent] = useState<Opponent>('reference');
 
-  // default to the most recently used route
+  // default to the most recently used route (once the list is fresh: a route just added may not be in it yet)
   useEffect(() => {
-    if (!routes) return;
+    if (!routes || routesLoading) return;
     if (selectedId && routes.some((r) => r.id === selectedId)) return;
     selectRoute(routes[0]?.id ?? null);
-  }, [routes, selectedId]);
+  }, [routes, routesLoading, selectedId]);
+
+  // the ghosts that can be raced Anywhere (long enough), and the one chosen: by default the newest
+  const anywhereGhosts = (ghosts ?? []).filter((g) => g.anywhere !== null);
+  useEffect(() => {
+    if (!ghosts || ghostsLoading) return;
+    if (anywhereGhostId && ghosts.some((g) => g.ghostId === anywhereGhostId && g.anywhere)) return;
+    const first = ghosts.find((g) => g.anywhere)?.ghostId ?? null;
+    if (first !== anywhereGhostId) selectAnywhereGhost(first);
+  }, [ghosts, ghostsLoading, anywhereGhostId]);
 
   const hasRoutes = (routes?.length ?? 0) > 0;
   // while the list loads there may be routes, so nothing is called the first one; if it can't be read, you can still record
   const loadingRoutes = !routes && !routesError;
-  const effectiveMode: RunMode = hasRoutes || loadingRoutes ? mode : 'record';
+  const canAnywhere = anywhereGhosts.length > 0;
+  const loadingGhosts = !ghosts && !ghostsError;
+  const routesOk = hasRoutes || loadingRoutes;
+  const effectiveMode: RunMode =
+    mode === 'anywhere' && (canAnywhere || loadingGhosts) ? 'anywhere' : mode !== 'record' && routesOk ? 'route' : 'record';
+  const anywhereGhost = anywhereGhosts.find((g) => g.ghostId === anywhereGhostId) ?? anywhereGhosts[0] ?? null;
+
   const { data: route } = useRoute(effectiveMode === 'route' ? (selectedId ?? undefined) : undefined);
   const { data: routeRuns } = useRuns(route?.id);
   // the run to race: the reference, the best or the latest run (this run only; the saved reference stays)
   const finishedRuns = (routeRuns ?? []).filter((r) => r.routeId === route?.id && r.summary?.route?.completed).length;
   const racing: Opponent = finishedRuns >= 2 ? opponent : 'reference';
-  const opponentId = route ? opponentRunId(route, routeRuns ?? [], racing) : undefined;
+  // friends' ghosts on this route, and the one chosen there (while it's still on it)
+  const routeGhosts = route ? (ghosts ?? []).filter((g) => g.placements.some((p) => p.routeId === route.id)) : [];
+  const chosen = routeGhosts.find((g) => g.ghostId === routeGhostId) ?? null;
+  const placementOf = (g: GhostItem) => g.placements.find((p) => p.routeId === route?.id) ?? null;
+  const opponentId = chosen ? placementOf(chosen)?.runId : route ? opponentRunId(route, routeRuns ?? [], racing) : undefined;
   const { data: loaded } = useRunRecord(opponentId);
   // usually among the route's runs already, so the ghost's time doesn't blank out when you switch
   const reference = routeRuns?.find((r) => r.id === opponentId) ?? loaded;
+  // as in the controller, a race is a friend race when the run raced is a friend's, whatever chose it: on a
+  // route made from Sam's ghost, the reference is Sam until you've run it
+  const friendGhost = chosen ?? (reference && isFriendRun(reference) ? (routeGhosts.find((g) => g.ghostId === reference.ghostId) ?? null) : null);
+  const referenceIsFriend = !!route && routeGhosts.some((g) => g.placements.some((p) => p.runId === route.referenceRunId));
+  const ownReferenceSec = routeRuns?.find((r) => r.id === route?.referenceRunId)?.finishSec ?? null;
   const warmup = useWarmup(run.status === 'idle');
   // iOS offers "Always" once; after that the explanation would point to a prompt that never comes
   const always = alwaysAskedIn(settings, saveSettings);
   const needsLocation = warmup.permission === 'denied' || warmup.permission === 'undetermined';
 
-  const refFinish = reference?.finishSec ?? null;
-  // a target that gives no time against the raced run (a damaged backup) is no target, as in the controller
-  const targetSec = route?.target && refFinish !== null ? targetFinishOrNull(refFinish, route.target) : null;
+  const refFinish = friendGhost ? (placementOf(friendGhost)?.finishSec ?? reference?.finishSec ?? null) : (reference?.finishSec ?? null);
+  // a target that gives no time against the raced run (a damaged backup) is no target, as in the controller;
+  // you race a friend as they ran, without one
+  const targetSec = !friendGhost && route?.target && refFinish !== null ? targetFinishOrNull(refFinish, route.target) : null;
   const compare: ComparisonMode = targetSec === null ? 'baseline' : (route?.comparisonMode ?? 'both');
   // Start comes with the card that says what it starts
-  const ready = effectiveMode === 'record' || !!route;
+  const ready = effectiveMode === 'record' || (effectiveMode === 'route' && !!route) || (effectiveMode === 'anywhere' && !!anywhereGhost);
   // as in the controller: comparing with the reference alone leaves the target out
   const raceTarget = targetSec !== null && compare !== 'baseline';
+
+  /** What Start starts here: the route against your run or the chosen friend's ghost, Anywhere, or a recording. */
+  const shown = (): { opts: Omit<StartRunOptions, 'source'>; title: string } => {
+    if (effectiveMode === 'route' && route) {
+      return {
+        opts: chosen ? { mode: 'route', routeId: route.id, friendGhostId: chosen.ghostId } : { mode: 'route', routeId: route.id, opponent: racing },
+        title: route.name,
+      };
+    }
+    if (effectiveMode === 'anywhere' && anywhereGhost) {
+      return { opts: { mode: 'distance', friendGhostId: anywhereGhost.ghostId }, title: anywhereTitle(anywhereGhost.friendName) };
+    }
+    return { opts: { mode: 'record' }, title: 'New Route' };
+  };
 
   /** Starts a run as set up on screen, or `link`'s run (from a Shortcuts / Action button link). */
   async function start(simulated: boolean, link?: { opts: Omit<StartRunOptions, 'source'>; title: string }) {
@@ -70,13 +131,16 @@ export default function RunSetup() {
     setStarting(true);
     try {
       // the controller applies the route's target and comparison, against the chosen run
-      const opts =
-        link?.opts ??
-        (effectiveMode === 'route' && route ? { mode: 'route' as const, routeId: route.id, opponent: racing } : { mode: 'record' as const });
-      const title = link?.title ?? (effectiveMode === 'route' && route ? route.name : 'New Route');
+      const { opts, title } = link ?? shown();
       // permission prompts come before the countdown, never during it
       if (!simulated && !(await ensureRunPermissions(always))) return;
-      const points = route && effectiveMode === 'route' ? route.geometry.points : sampleRouteShape();
+      // a simulated Anywhere run follows a loop a little longer than the race, so it can finish
+      const points =
+        route && effectiveMode === 'route'
+          ? route.geometry.points
+          : effectiveMode === 'anywhere' && anywhereGhost?.anywhere
+            ? anywhereShape(anywhereGhost.anywhere.distance)
+            : sampleRouteShape();
       const begin = async () => {
         if (simulated) await startSimulatedRun(runController, points, opts);
         else await runController.startRun({ ...opts, source: 'gps' });
@@ -122,7 +186,6 @@ export default function RunSetup() {
       await start(false, { opts: { mode: 'record' }, title: target.title });
     }
   });
-  const { data: ghosts } = useGhosts();
   useEffect(() => {
     if (!request || !routes || !settings || !ghosts) return;
     const req = takeStartRequest();
@@ -131,6 +194,12 @@ export default function RunSetup() {
   }, [request, routes, settings, ghosts]);
 
   const setCompare = (m: ComparisonMode) => route && mutate((db) => setTarget(db, route.id, route.target, m));
+  // Saved Route needs a route; Anywhere, a friend's ghost long enough to race by distance
+  const modes: { value: RunMode; label: string }[] = [
+    ...(hasRoutes ? [{ value: 'route' as const, label: 'Saved Route' }] : []),
+    { value: 'record', label: 'New Route' },
+    ...(canAnywhere ? [{ value: 'anywhere' as const, label: 'Anywhere' }] : []),
+  ];
 
   return (
     <Screen>
@@ -148,17 +217,9 @@ export default function RunSetup() {
         </ListSection>
       ) : null}
 
-      {hasRoutes ? (
+      {modes.length >= 2 ? (
         <View style={styles.segment}>
-          <SegmentedControl<RunMode>
-            accessibilityLabel="Run type"
-            value={effectiveMode}
-            onChange={setRunMode}
-            options={[
-              { value: 'route', label: 'Saved Route' },
-              { value: 'record', label: 'New Route' },
-            ]}
-          />
+          <SegmentedControl<RunMode> accessibilityLabel="Run type" value={effectiveMode} onChange={setRunMode} options={modes} />
         </View>
       ) : null}
 
@@ -171,7 +232,21 @@ export default function RunSetup() {
           raced={reference ?? null}
           runs={routeRuns?.filter((r) => r.routeId === route.id)}
           onRoute={() => router.push('/select-route')}
-          onRaced={() => (opponentId ? router.push(`/run/${opponentId}`) : router.push(`/routes/${route.id}`))}
+          onRaced={() =>
+            friendGhost
+              ? router.push(`/ghost/${friendGhost.ghostId}`)
+              : opponentId
+                ? router.push(`/run/${opponentId}`)
+                : router.push(`/routes/${route.id}`)
+          }
+          friend={friendGhost ? cardGhost(friendGhost) : null}
+        />
+      ) : null}
+
+      {effectiveMode === 'anywhere' && anywhereGhost?.anywhere ? (
+        <AnywhereCard
+          ghost={{ ...cardGhost(anywhereGhost), ...anywhereGhost.anywhere }}
+          onRaced={() => router.push(`/ghost/${anywhereGhost.ghostId}`)}
         />
       ) : null}
 
@@ -212,11 +287,12 @@ export default function RunSetup() {
       {effectiveMode === 'route' && route ? (
         <>
           {finishedRuns >= 2 ? (
-            <Choice<Opponent>
+            <Choice<RaceChoice>
               header="Race Against"
-              footer={racing === 'reference' ? undefined : 'For this run only. The route’s reference stays as it is.'}
-              value={racing}
-              onChange={setOpponent}
+              footer={!friendGhost && racing !== 'reference' ? 'For this run only. The route’s reference stays as it is.' : undefined}
+              // a friend's ghost matches no segment, so none is selected
+              value={friendGhost ? 'friend' : racing}
+              onChange={(v) => v !== 'friend' && setOpponent(v)}
               options={[
                 { value: 'reference', label: 'Reference' },
                 { value: 'best', label: 'Best Run' },
@@ -224,35 +300,87 @@ export default function RunSetup() {
               ]}
             />
           ) : null}
-          <ListSection
-            style={styles.section}
-            footer={
-              refFinish !== null
-                ? ghostFooter({ refSec: refFinish, targetSec, negativeSplitPercent: route.target?.negativeSplitPercent ?? 0, opponent: racing, raceTarget })
-                : undefined
-            }
-          >
-            <ListRow
-              title="Ghost Target"
-              value={targetSec !== null ? formatFinish(targetSec) : 'None'}
-              numericValue
-              // the sheet shows the target made from the run you race, as the run will
-              onPress={() => router.push({ pathname: '/target', params: { routeId: route.id, runId: opponentId, opponent: racing } })}
-            />
-          </ListSection>
-          {targetSec !== null ? (
-            <Choice<ComparisonMode>
-              header="Compare Against"
-              value={compare}
-              onChange={setCompare}
-              options={[
-                { value: 'ghost', label: 'Ghost' },
-                { value: 'baseline', label: 'Reference' },
-                { value: 'both', label: 'Both' },
-              ]}
-            />
+          {friendGhost ? null : (
+            <>
+              <ListSection
+                style={styles.section}
+                footer={
+                  refFinish !== null
+                    ? ghostFooter({ refSec: refFinish, targetSec, negativeSplitPercent: route.target?.negativeSplitPercent ?? 0, opponent: racing, raceTarget })
+                    : undefined
+                }
+              >
+                <ListRow
+                  title="Ghost Target"
+                  value={targetSec !== null ? formatFinish(targetSec) : 'None'}
+                  numericValue
+                  // the sheet shows the target made from the run you race, as the run will
+                  onPress={() => router.push({ pathname: '/target', params: { routeId: route.id, runId: opponentId, opponent: racing } })}
+                />
+              </ListSection>
+              {targetSec !== null ? (
+                <Choice<ComparisonMode>
+                  header="Compare Against"
+                  value={compare}
+                  onChange={setCompare}
+                  options={[
+                    { value: 'ghost', label: 'Ghost' },
+                    { value: 'baseline', label: 'Reference' },
+                    { value: 'both', label: 'Both' },
+                  ]}
+                />
+              ) : null}
+            </>
+          )}
+          {routeGhosts.length > 0 ? (
+            <ListSection header="Friends’ Ghosts" style={styles.section} footer="You race a friend’s run as they ran it, without a target. It never counts as your run.">
+              {/* without Race Against, the way back to your own ghost */}
+              {finishedRuns < 2 && !referenceIsFriend ? (
+                <ListRow
+                  title="Your Ghost"
+                  subtitle="Reference"
+                  value={ownReferenceSec !== null ? formatFinish(ownReferenceSec) : undefined}
+                  numericValue
+                  chevron={false}
+                  accessory={friendGhost ? undefined : <Check />}
+                  accessoryLabel={friendGhost ? undefined : 'selected'}
+                  onPress={() => setOpponent('reference')}
+                />
+              ) : null}
+              {routeGhosts.map((g) => (
+                <ListRow
+                  key={g.ghostId}
+                  title={g.friendName}
+                  subtitle={ghostDetail(g, [day.format(g.startedAt)])}
+                  value={formatFinish(placementOf(g)?.finishSec ?? NaN)}
+                  numericValue
+                  chevron={false}
+                  accessory={friendGhost?.ghostId === g.ghostId ? <Check /> : undefined}
+                  accessoryLabel={friendGhost?.ghostId === g.ghostId ? 'selected' : undefined}
+                  onPress={() => selectRouteGhost(g.ghostId)}
+                />
+              ))}
+            </ListSection>
           ) : null}
         </>
+      ) : null}
+
+      {effectiveMode === 'anywhere' && anywhereGhost ? (
+        <ListSection header="Friends’ Ghosts" style={styles.section}>
+          {anywhereGhosts.map((g) => (
+            <ListRow
+              key={g.ghostId}
+              title={g.friendName}
+              subtitle={ghostDetail(g, [g.routeName, formatDistance(g.anywhere?.distance ?? g.distance), day.format(g.startedAt)])}
+              value={formatFinish(g.anywhere?.finishSec ?? NaN)}
+              numericValue
+              chevron={false}
+              accessory={g.ghostId === anywhereGhost.ghostId ? <Check /> : undefined}
+              accessoryLabel={g.ghostId === anywhereGhost.ghostId ? 'selected' : undefined}
+              onPress={() => selectAnywhereGhost(g.ghostId)}
+            />
+          ))}
+        </ListSection>
       ) : null}
 
       {routes?.length === 0 && run.status === 'idle' ? (
@@ -262,6 +390,20 @@ export default function RunSetup() {
       ) : null}
     </Screen>
   );
+}
+
+/** A friend's ghost on the cards. */
+const cardGhost = (g: GhostItem) => ({ ghostId: g.ghostId, name: g.friendName, startedAt: g.startedAt, simulated: g.simulated, isSample: g.isSample });
+
+/** A ghost row's detail: "3 Dec", "Riverside Loop · 5.14 km · 3 Dec", with "Sample" or "Simulated" first. */
+function ghostDetail(g: GhostItem, parts: (string | null)[]): string {
+  return [g.isSample ? 'Sample' : g.simulated ? 'Simulated' : null, ...parts].filter(Boolean).join(' · ');
+}
+
+/** The chosen row's checkmark. */
+function Check() {
+  const { colors } = useTheme();
+  return <Icon name="checkmark" size={15} weight="semibold" color={colors.accent} fallback="✓" />;
 }
 
 /** A titled segmented control, lined up with the grouped lists. */

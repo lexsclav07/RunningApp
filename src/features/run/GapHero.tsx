@@ -9,7 +9,7 @@ import { GhostMark, Icon, Text, fonts, numeric, space, useTheme } from '@/ui';
 import { useReduceMotion } from '@/ui/use-reduce-motion';
 
 import { GapMeter } from './GapMeter';
-import { SPOKEN_NAME, passLine, spokenAdvantage, statusLine, type RaceName } from './labels';
+import { passLine, raceOutcome, resultLine, spokenAdvantage, spokenName, spokenResult, statusLine, type RaceName } from './labels';
 
 /** A pass is news this long, in run time (s): its words stay up, and its flash may play. */
 const PASS_SEC = 3;
@@ -34,19 +34,23 @@ export interface GapHeroProps {
   lastPass: Pass | null;
   runSec: number;
   paused?: 'Paused' | 'Auto-paused' | null;
+  /** The race is over (Anywhere, at the friend's distance): the gap stays, and the words say who won. */
+  over?: boolean;
   /** Switches between the ghost and the reference; given only when there are both. */
   onSwitch?: () => void;
 }
 
 /** The run screen's centrepiece: the gap to your ghost as a number, in words, and as a graph with a meter. */
-export function GapHero({ reading, name, label, trail, scale, reliable, reason, lastPass, runSec, paused, onSwitch }: GapHeroProps) {
+export function GapHero({ reading, name, label, trail, scale, reliable, reason, lastPass, runSec, paused, over, onSwitch }: GapHeroProps) {
   const { colors } = useTheme();
   const tall = useWindowDimensions().height >= 700;
   const advantage = reading?.advantage ?? null;
   const status = advantage === null ? null : statusOf(advantage);
   const news = useNews(lastPass, runSec, !!paused);
-  const pass = news && status !== opposite(news.side) ? news : null;
-  const side = pass?.side ?? status;
+  const pass = news && status !== opposite(news.side) && !over ? news : null;
+  // once it's over, the words are the result's: won by under the on-target band is still a win
+  const result = over && advantage !== null ? raceOutcome(advantage) : null;
+  const side = result ? RESULT_SIDE[result] : (pass?.side ?? status);
   const dimmed = !reliable && advantage !== null;
   const points = trail?.points ?? [];
   // a problem takes the place of the ghost's name, which can still be pressed
@@ -57,7 +61,13 @@ export function GapHero({ reading, name, label, trail, scale, reliable, reason, 
       <View
         accessible
         accessibilityRole="header"
-        accessibilityLabel={advantage === null ? 'Waiting for the first comparison' : spokenAdvantage(advantage, name)}
+        accessibilityLabel={
+          advantage === null
+            ? 'Waiting for the first comparison'
+            : result
+              ? `Race over. ${spokenResult(advantage, name)}, ${spokenAdvantage(advantage, name)}`
+              : spokenAdvantage(advantage, name)
+        }
         accessibilityHint={!reliable && reason ? reason : undefined}
       >
         <GapNumber text={advantage === null ? null : formatDelta(advantage)} status={status} dimmed={dimmed} />
@@ -70,7 +80,13 @@ export function GapHero({ reading, name, label, trail, scale, reliable, reason, 
           maxFontSizeMultiplier={1.2}
           style={advantage === null ? undefined : [styles.words, { color: wordsColor(colors, side) }, dimmed && styles.dimmed]}
         >
-          {advantage === null ? (reason ?? 'Waiting for GPS') : pass ? passLine(pass.side, name) : statusLine(advantage, name)}
+          {advantage === null
+            ? (reason ?? 'Waiting for GPS')
+            : result
+              ? resultLine(advantage, name)
+              : pass
+                ? passLine(pass.side, name)
+                : statusLine(advantage, name)}
         </Text>
       </View>
 
@@ -100,7 +116,7 @@ export function GapHero({ reading, name, label, trail, scale, reliable, reason, 
             scale={scale}
             xMax={points.length > 0 ? points[points.length - 1].d : 0}
             dimmed={dimmed}
-            accessibilityLabel={gapSummary({ maxAhead: trail?.maxAhead ?? 0, maxBehind: trail?.maxBehind ?? 0, current: advantage }, SPOKEN_NAME[name])}
+            accessibilityLabel={gapSummary({ maxAhead: trail?.maxAhead ?? 0, maxBehind: trail?.maxBehind ?? 0, current: advantage }, spokenName(name))}
           />
           <GapMeter advantage={advantage} scale={scale} name={name} dimmed={dimmed} />
         </Pressable>
@@ -115,6 +131,8 @@ export function GapHero({ reading, name, label, trail, scale, reliable, reason, 
 }
 
 const opposite = (side: Pass['side']) => (side === 'ahead' ? 'behind' : 'ahead');
+
+const RESULT_SIDE = { won: 'ahead', lost: 'behind', tie: 'onTarget' } as const;
 
 type Colors = ReturnType<typeof useTheme>['colors'];
 
@@ -133,10 +151,13 @@ function useNews(pass: Pass | null, runSec: number, paused: boolean): Pass | nul
   return old === pass.runSec || runSec - pass.runSec > PASS_SEC ? null : pass;
 }
 
-/** The secondary line under the words. A warning is the one bright line while the rest is dimmed. */
+/**
+ * The secondary line under the words. A warning is the one bright line while the rest is dimmed. A long one
+ * (a friend's long name, simulated, Anywhere) takes a second line before it shrinks.
+ */
 function Line({ children, warning }: { children: string; warning?: boolean }) {
   return (
-    <Text variant="subheadline" color={warning ? 'behindText' : 'secondaryLabel'} weight={warning ? '600' : undefined} numeric align="center" numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.3} style={styles.line}>
+    <Text variant="subheadline" color={warning ? 'behindText' : 'secondaryLabel'} weight={warning ? '600' : undefined} numeric align="center" numberOfLines={2} adjustsFontSizeToFit maxFontSizeMultiplier={1.3} style={styles.line}>
       {children}
     </Text>
   );

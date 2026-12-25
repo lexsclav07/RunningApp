@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { fireEvent, render, screen, within } from '@testing-library/react-native';
-import { StyleSheet } from 'react-native';
+import { Dimensions, StyleSheet } from 'react-native';
 
 import LiveRun from '@/app/live';
 import { topMetricSize } from '@/features/run/MetricCell';
@@ -289,5 +289,101 @@ describe('the run screen', () => {
     // a race's three columns are full
     await live();
     for (const text of ['4:35', '17:55', '1.41']) expect(screen.getByText(text).props.maxFontSizeMultiplier).toBe(1);
+  });
+});
+
+describe('the run screen against a friend’s ghost', () => {
+  const SAM = { ghostId: 'g1', name: 'Sam', finishSec: 1438, distance: 5140, simulated: false };
+  const friendRace = { opponent: null, targetFinishSec: null, referenceFinishSec: 1438, hasBaselineAndGhost: false, friend: SAM };
+
+  it('same route: VS SAM, the words name Sam, and Sam’s ghost without a switch', async () => {
+    await live({ run: friendRace, route: { ghost: null, primary: 'baseline', baseline: reading(12) } });
+    for (const text of ['Riverside Loop', 'VS SAM', 'AHEAD OF SAM', 'Sam’s ghost · 23:58', 'ON ROUTE']) expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /Sam’s ghost/ })).toBeNull();
+    expect(screen.queryByText('⇄')).toBeNull();
+    expect(screen.getByRole('header', { name: '12 seconds ahead of Sam' })).toBeTruthy();
+    expect(screen.getByLabelText('Gap to Sam')).toBeTruthy();
+    expect(screen.getByLabelText('Racing Sam’s ghost')).toBeTruthy();
+  });
+
+  it('same route: says when Sam passed you, and when you passed him', async () => {
+    await live({ run: { ...friendRace, lastPass: { side: 'behind', runSec: 1074 } }, route: { ghost: null, primary: 'baseline', baseline: reading(-3) } });
+    expect(screen.getByText('SAM PASSED YOU')).toBeTruthy();
+    await screen.unmount();
+    await live({ run: { ...friendRace, lastPass: { side: 'ahead', runSec: 1074 } }, route: { ghost: null, primary: 'baseline', baseline: reading(3) } });
+    expect(screen.getByText('YOU PASSED SAM')).toBeTruthy();
+  });
+
+  it('a simulated ghost says so under the words', async () => {
+    await live({ run: { ...friendRace, friend: { ...SAM, simulated: true } }, route: { ghost: null, primary: 'baseline' } });
+    expect(screen.getByText('Sam’s ghost · Simulated · 23:58')).toBeTruthy();
+  });
+
+  const anywhere = (o: { route?: Partial<RouteLive>; snap?: Partial<LiveSnapshot>; run?: Partial<ControllerState> } = {}) =>
+    live({
+      run: { ...friendRace, mode: 'distance', routeId: null, routeName: 'Anywhere vs Sam', ...o.run },
+      snap: { mode: 'distance', ...o.snap },
+      route: { ghost: null, primary: 'baseline', baseline: reading(12), required: null, length: 5140, progress: 3724, remaining: 1416, offset: null, ...o.route },
+    });
+
+  it('Anywhere: the title, Pace | Time | Left, and no route chip', async () => {
+    await anywhere();
+    for (const text of ['Anywhere vs Sam', 'VS SAM', 'AHEAD OF SAM', 'Sam’s ghost · 23:58 for 5.14 km', 'GPS']) expect(screen.getByText(text)).toBeTruthy();
+    expect(screen.queryByText('ON ROUTE')).toBeNull();
+    for (const name of ['Pace 4:35 /km', 'Time 17:55', 'Remaining 1.42 km', 'Distance 3.72 km', 'Est. Finish 24:28', 'Next split target 2:20, in 276 m']) {
+      expect(screen.getByLabelText(name)).toBeTruthy();
+    }
+  });
+
+  it('Anywhere: waits for GPS before the first fix, never for the route start', async () => {
+    await anywhere({
+      run: { trail: gapTrail([]) },
+      route: { match: 'acquiring', reliable: false, baseline: null, progress: 0, remaining: 5140 },
+      snap: { distance: 0 },
+    });
+    expect(screen.getByText('Waiting for GPS')).toBeTruthy();
+    expect(screen.queryByText(/route start|HEAD TO START/)).toBeNull();
+  });
+
+  it.each([
+    [12, 'YOU BEAT SAM'],
+    [-6, 'SAM WON'],
+    [0.3, 'DEAD HEAT'],
+  ])('Anywhere: at Sam’s distance a gap of %s s reads %s, and the run records on', async (gap, words) => {
+    await anywhere({ route: { baseline: reading(gap), finishedSec: 1426, progress: 5140, remaining: 0, nextCheckpoint: null } });
+    expect(screen.getByText(words)).toBeTruthy();
+    expect(screen.queryByText(/AHEAD OF SAM|BEHIND SAM|ON TARGET/)).toBeNull();
+    expect(screen.getByLabelText('Remaining 0 m')).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Pause' })).toBeTruthy();
+  });
+
+  it('a route race that is over keeps its words, as today', async () => {
+    await live({ run: friendRace, route: { ghost: null, primary: 'baseline', baseline: reading(12), finishedSec: 1426 } });
+    expect(screen.getByText('AHEAD OF SAM')).toBeTruthy();
+  });
+
+  it('fits the SE with a 20-character name at ×1.35 text: every line of names stays on one line and shrinks', async () => {
+    const name = 'Alexandra Montgomery';
+    expect(name).toHaveLength(20);
+    const original = Dimensions.get('window');
+    Dimensions.set({ window: { width: 375, height: 667, scale: 2, fontScale: 1.35 } });
+    try {
+      await anywhere({ run: { routeName: `Anywhere vs ${name}`, friend: { ...SAM, name } } });
+      for (const text of [`Anywhere vs ${name}`, 'AHEAD OF ALEXANDRA MONTGOMERY']) {
+        const t = screen.getByText(text);
+        expect(t.props.numberOfLines).toBe(1);
+        expect(t.props.adjustsFontSizeToFit).toBe(true);
+        expect(t.props.maxFontSizeMultiplier).toBeLessThanOrEqual(1.3);
+      }
+      // the line under the words takes a second line before it shrinks
+      const label = screen.getByText('Alexandra Montgomery’s ghost · 23:58 for 5.14 km');
+      expect(label.props.numberOfLines).toBe(2);
+      expect(label.props.adjustsFontSizeToFit).toBe(true);
+      expect(label.props.maxFontSizeMultiplier).toBeLessThanOrEqual(1.3);
+      // the tag is short whatever the name
+      expect(screen.getByText('VS ALEXANDRA')).toBeTruthy();
+    } finally {
+      Dimensions.set({ window: original });
+    }
   });
 });

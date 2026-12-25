@@ -6,7 +6,7 @@ import type { GapPoint, RunSummary } from '@/core';
 import type { RunRecord } from '@/data';
 import { palettes } from '@/ui/theme';
 
-import { RaceCard, RecordCard, ghostFooter } from '../RaceCard';
+import { AnywhereCard, RaceCard, RecordCard, ghostFooter } from '../RaceCard';
 
 const SERIES: GapPoint[] = [0, -4, -9, 6, 14].map((advantage, i) => ({ d: i * 1200, advantage }));
 const RACED_AT = new Date(2026, 9, 30, 6, 48).getTime();
@@ -142,12 +142,13 @@ describe('RaceCard', () => {
   });
 });
 
+const styleOf = (e: { props: Record<string, any> }) => StyleSheet.flatten(e.props.style);
+
 describe('the last race', () => {
   afterEach(() => {
     jest.restoreAllMocks();
   });
 
-  const styleOf = (e: { props: Record<string, any> }) => StyleSheet.flatten(e.props.style);
   const series = (...advantages: number[]): GapPoint[] => advantages.map((advantage, i) => ({ d: i * 1200, advantage }));
   const layout = () => fireEvent(screen.getByRole('image'), 'layout', { nativeEvent: { layout: { x: 0, y: 0, width: 320, height: 64 } } });
   /** How far the graph's box is pulled in above and below (pt). */
@@ -206,6 +207,68 @@ describe('the last race', () => {
     await card({ runs: [run('level', { margin: 0.3, series: series(0, 0.15, -0.2, 0.3) })] });
     expect(screen.getByLabelText('The gap to your ghost in your last race. Level all the way.')).toBeTruthy();
     expect(screen.getByText('Last race: dead heat')).toBeTruthy();
+  });
+});
+
+describe('RaceCard with a friend’s ghost', () => {
+  const SAM = { ghostId: 'g-sam', name: 'Sam', startedAt: RACED_AT, simulated: false, isSample: false };
+  /** One of your races against Sam's ghost, or against another friend's. */
+  const vs = (id: string, ghostId: string, margin: number, at: number) =>
+    ({ ...run(id, { margin, at }), config: { friend: { ghostId, name: 'Sam' } } }) as unknown as RunRecord;
+
+  it('is Sam’s ghost: his time, his name, and the Racing row opens his ghost', async () => {
+    const { onRaced } = await card({ friend: SAM, ghostSec: 1438, hasTarget: false, raced: null, runs: [] });
+    expect(screen.getByText('23:58')).toBeTruthy();
+    expect(screen.getByText(`Sam’s ghost · ${RACED_DAY}`)).toBeTruthy();
+    expect(screen.getByLabelText(`Sam’s ghost: 23:58, ${RACED_DAY}`)).toBeTruthy();
+    expect(screen.getByText(`Sam · 23:58 · ${RACED_DAY}`)).toBeTruthy();
+    expect(screen.getByText('No races against Sam yet.')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: `Racing Sam’s ghost, 23:58, ${RACED_DAY}` }));
+    expect(onRaced).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(/Ghost · /)).toBeNull();
+  });
+
+  it('shows only the last race against Sam’s ghost, in his name', async () => {
+    const runs = [run('own', { margin: 30, at: 9 }), vs('vs-sam', 'g-sam', 12, 2), vs('vs-alex', 'g-alex', -40, 5)];
+    await card({ friend: SAM, ghostSec: 1438, hasTarget: false, runs });
+    expect(screen.getByText('Last race: you beat Sam by 0:12')).toBeTruthy();
+    expect(screen.getByLabelText(/^The gap to Sam in your last race\./)).toBeTruthy();
+    await card({ friend: SAM, ghostSec: 1438, hasTarget: false, runs: [vs('lost', 'g-sam', -6, 2)] });
+    expect(screen.getByText('Last race: Sam won by 0:06')).toBeTruthy();
+    expect(styleOf(screen.getByText('Sam won by 0:06')).color).toBe(palettes.light.behindText);
+  });
+
+  it('with your own ghost chosen, the last race leaves races against friends out', async () => {
+    await card({ runs: [run('own', { margin: 5, at: 1 }), vs('vs-sam', 'g-sam', -12, 2)] });
+    expect(screen.getByText('Last race: you won by 0:05')).toBeTruthy();
+  });
+
+  it('labels a simulated ghost and a sample one', async () => {
+    await card({ friend: { ...SAM, simulated: true }, ghostSec: 1438, hasTarget: false, runs: [] });
+    expect(screen.getByText('SIMULATED')).toBeTruthy();
+    await card({ friend: { ...SAM, simulated: true, isSample: true }, ghostSec: 1438, hasTarget: false, runs: [] });
+    expect(screen.getByText('SAMPLE')).toBeTruthy();
+  });
+});
+
+describe('AnywhereCard', () => {
+  const ghost = { name: 'Sam', distance: 5140, finishSec: 1438, startedAt: RACED_AT, simulated: false, isSample: false };
+
+  it('says how the race works, and where it ends', async () => {
+    const onRaced = jest.fn();
+    await render(<AnywhereCard ghost={ghost} onRaced={onRaced} />);
+    expect(screen.getByText('Anywhere')).toBeTruthy();
+    expect(screen.getByText('5.14 km · any streets')).toBeTruthy();
+    expect(screen.getByText('23:58')).toBeTruthy();
+    expect(screen.getByText(`Sam’s ghost · ${RACED_DAY}`)).toBeTruthy();
+    expect(screen.getByText('Run anywhere. You race Sam’s time at each distance, and the race ends at 5.14 km.')).toBeTruthy();
+    await fireEvent.press(screen.getByRole('button', { name: `Racing Sam’s ghost, 23:58, ${RACED_DAY}` }));
+    expect(onRaced).toHaveBeenCalledTimes(1);
+  });
+
+  it('labels a simulated ghost', async () => {
+    await render(<AnywhereCard ghost={{ ...ghost, simulated: true }} onRaced={jest.fn()} />);
+    expect(screen.getByText('SIMULATED')).toBeTruthy();
   });
 });
 

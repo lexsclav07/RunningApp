@@ -1,27 +1,38 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { act, fireEvent, render, screen, within } from '@testing-library/react-native';
 import { router } from 'expo-router';
 
 import RunSetup from '@/app/(tabs)/(run)/index';
+import { startSimulatedRun } from '@/dev/sample-data';
 import { ensureRunPermissions } from '@/features/run/permissions';
-import type { RunSummary } from '@/core';
-import type { RouteListItem, RouteRecord, RunRecord } from '@/data';
-import { selectRoute, setRunMode } from '@/state/selection';
+import { haversine, type RunSummary } from '@/core';
+import type { GhostItem, RouteListItem, RouteRecord, RunRecord } from '@/data';
+import { runController } from '@/state/controller-instance';
+import { getSelection, selectAnywhereGhost, selectRoute, selectRouteGhost, setOpponent, setRunMode } from '@/state/selection';
 
 let mockSettings: Record<string, unknown> = {};
 const mockSaveSettings = jest.fn(async (_patch: object) => undefined);
-const mockDb: { routes?: RouteListItem[]; error: Error | null; route?: RouteRecord; runs: RunRecord[] } = { error: null, runs: [] };
+const mockDb: { routes?: RouteListItem[]; error: Error | null; route?: RouteRecord; runs: RunRecord[]; ghosts: GhostItem[] } = {
+  error: null,
+  runs: [],
+  ghosts: [],
+};
 jest.mock('@/state/data-store', () => ({
   useRoutes: () => ({ data: mockDb.routes, error: mockDb.error }),
   useRoute: (id?: string) => ({ data: id !== undefined && id === mockDb.route?.id ? mockDb.route : undefined }),
-  useRuns: () => ({ data: mockDb.runs }),
+  // as listRuns: friends' ghosts are left out of your runs
+  useRuns: () => ({ data: mockDb.runs.filter((r) => r.source !== 'friend') }),
   useRunRecord: (id?: string) => ({ data: mockDb.runs.find((r) => r.id === id) }),
-  useGhosts: () => ({ data: [] }),
+  useGhosts: () => ({ data: mockDb.ghosts }),
   useSettings: () => [mockSettings, mockSaveSettings],
   useMutation: () => jest.fn(),
 }));
 jest.mock('@/state/use-run', () => ({ useRun: () => ({ status: 'idle' }) }));
-jest.mock('@/state/controller-instance', () => ({ runController: {} }));
+jest.mock('@/state/controller-instance', () => ({ runController: { startRun: jest.fn(async () => undefined) } }));
+jest.mock('@/dev/sample-data', () => ({
+  ...jest.requireActual<object>('@/dev/sample-data'),
+  startSimulatedRun: jest.fn(async () => () => undefined),
+}));
 const mockWarmup = { permission: 'granted', quality: 'good', accuracy: 4, refresh: jest.fn() };
 jest.mock('@/features/run/use-warmup', () => ({ useWarmup: () => mockWarmup }));
 jest.mock('@/features/run/permissions', () => ({ ...jest.requireActual<object>('@/features/run/permissions'), ensureRunPermissions: jest.fn(async () => false) }));
@@ -61,6 +72,9 @@ beforeEach(() => {
   jest.clearAllMocks();
   selectRoute(null);
   setRunMode('route');
+  setOpponent('reference');
+  selectAnywhereGhost(null);
+  mockDb.ghosts = [];
   mockDb.routes = [{ id: 'loop', name: 'Riverside Loop' } as RouteListItem];
   mockDb.error = null;
   mockDb.route = route();
@@ -202,5 +216,177 @@ describe('Run tab: location access', () => {
     await render(<RunSetup />);
     await fireEvent.press(button('Start Run'));
     expect(jest.mocked(ensureRunPermissions).mock.calls[1][0]?.asked).toBe(true);
+  });
+});
+
+const DAY_OF = (t: number) => new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }).format(t);
+const SAM_AT = new Date(2026, 11, 3, 7, 2).getTime();
+const ALEX_AT = new Date(2026, 10, 28, 6, 30).getTime();
+
+/** Sam's ghost on Riverside Loop (23:58 there; 5.14 km Anywhere), and Alexandra's, on no route of yours. */
+function ghosts(): GhostItem[] {
+  return [
+    {
+      ghostId: 'g-sam',
+      homeRunId: 'sam-home',
+      friendId: 'f-sam',
+      friendName: 'Sam',
+      startedAt: SAM_AT,
+      addedAt: SAM_AT,
+      distance: 5210,
+      simulated: false,
+      isSample: false,
+      routeName: 'Riverside Loop',
+      anywhere: { distance: 5140, finishSec: 1438 },
+      placements: [{ routeId: 'loop', runId: 'sam-loop', finishSec: 1438 }],
+    },
+    {
+      ghostId: 'g-alex',
+      homeRunId: 'alex-home',
+      friendId: 'f-alex',
+      friendName: 'Alexandra',
+      startedAt: ALEX_AT,
+      addedAt: ALEX_AT,
+      distance: 5020,
+      simulated: false,
+      isSample: false,
+      routeName: null,
+      anywhere: { distance: 5020, finishSec: 1570 },
+      placements: [],
+    },
+  ];
+}
+
+/** Sam's placement on the route: a friend row, which listRuns leaves out. */
+const samOnLoop = () => ({ ...run('sam-loop', 1438, SAM_AT), source: 'friend', ghostId: 'g-sam', friendId: 'f-sam' }) as RunRecord;
+
+/** The Run type control's segments. */
+const runTypes = () => within(screen.getByLabelText('Run type')).getAllByRole('tab').map((t) => t.props.accessibilityLabel);
+
+describe('Run tab: friends’ ghosts', () => {
+  beforeEach(() => {
+    mockDb.ghosts = ghosts();
+    mockDb.runs.push(samOnLoop());
+  });
+
+  it('offers Anywhere only when a ghost is long enough to race by distance', async () => {
+    await render(<RunSetup />);
+    expect(runTypes()).toEqual(['Saved Route', 'New Route', 'Anywhere']);
+    await screen.unmount();
+    mockDb.ghosts = ghosts().map((g) => ({ ...g, anywhere: null }));
+    await render(<RunSetup />);
+    expect(runTypes()).toEqual(['Saved Route', 'New Route']);
+  });
+
+  it('with no routes, a long enough ghost still offers Anywhere beside New Route', async () => {
+    mockDb.routes = [];
+    await render(<RunSetup />);
+    expect(runTypes()).toEqual(['New Route', 'Anywhere']);
+  });
+
+  it('lists the friends’ ghosts on the route, with your own ghost first while Race Against is hidden', async () => {
+    await render(<RunSetup />);
+    expect(screen.getByText('Friends’ Ghosts'.toUpperCase())).toBeTruthy();
+    expect(screen.getByText('You race a friend’s run as they ran it, without a target. It never counts as your run.')).toBeTruthy();
+    expect(button('Your Ghost, Reference, 25:38, selected')).toBeTruthy();
+    expect(button(`Sam, ${DAY_OF(SAM_AT)}, 23:58`)).toBeTruthy();
+    // Alexandra's ghost isn't on this route
+    expect(screen.queryByText('Alexandra')).toBeNull();
+  });
+
+  it('choosing Sam races his ghost: his card, no Ghost Target or Compare Against, and Start Run passes his ghost', async () => {
+    jest.mocked(ensureRunPermissions).mockResolvedValueOnce(true);
+    await render(<RunSetup />);
+    await fireEvent.press(button(`Sam, ${DAY_OF(SAM_AT)}, 23:58`));
+    expect(getSelection().routeGhostId).toBe('g-sam');
+    expect(button(`Sam, ${DAY_OF(SAM_AT)}, 23:58, selected`)).toBeTruthy();
+    expect(screen.getByLabelText(`Sam’s ghost: 23:58, ${DAY_OF(SAM_AT)}`)).toBeTruthy();
+    expect(screen.getByText('No races against Sam yet.')).toBeTruthy();
+    expect(screen.queryByText('Ghost Target')).toBeNull();
+    expect(screen.queryByText('Compare Against'.toUpperCase())).toBeNull();
+    await fireEvent.press(button(/^Racing Sam’s ghost/));
+    expect(router.push).toHaveBeenLastCalledWith('/ghost/g-sam');
+    await fireEvent.press(button('Start Run'));
+    expect(runController.startRun).toHaveBeenCalledWith({ mode: 'route', routeId: 'loop', friendGhostId: 'g-sam', source: 'gps' });
+  });
+
+  it('the Your Ghost row goes back to your own ghost', async () => {
+    selectRoute('loop');
+    selectRouteGhost('g-sam');
+    await render(<RunSetup />);
+    await fireEvent.press(button(/^Your Ghost, Reference, 25:38/));
+    expect(getSelection().routeGhostId).toBeNull();
+    expect(screen.getByLabelText('Your ghost: 24:58, target')).toBeTruthy();
+    expect(button('Ghost Target, 24:58')).toBeTruthy();
+  });
+
+  it('with Race Against shown, a friend chosen leaves no segment selected', async () => {
+    mockDb.runs.push(run('best', 1500, 2), run('latest', 1600, 3));
+    selectRoute('loop');
+    selectRouteGhost('g-sam');
+    await render(<RunSetup />);
+    expect(screen.getAllByRole('tab', { name: /Reference|Best Run|Last Run/ }).some((t) => t.props.accessibilityState.selected)).toBe(false);
+    // the Your Ghost row isn't needed: Race Against is the way back
+    expect(screen.queryByRole('button', { name: /^Your Ghost/ })).toBeNull();
+    await fireEvent.press(screen.getByRole('tab', { name: 'Best Run' }));
+    expect(getSelection()).toMatchObject({ routeGhostId: null, opponent: 'best' });
+    expect(screen.getByRole('tab', { name: 'Best Run', selected: true })).toBeTruthy();
+  });
+
+  it('a route whose reference is a friend’s ghost races that friend, without a Your Ghost row', async () => {
+    mockDb.route = route({ referenceRunId: 'sam-loop', baselineRunId: 'sam-loop', target: null });
+    mockDb.runs = [samOnLoop()];
+    await render(<RunSetup />);
+    expect(screen.getByLabelText(`Sam’s ghost: 23:58, ${DAY_OF(SAM_AT)}`)).toBeTruthy();
+    expect(button(`Sam, ${DAY_OF(SAM_AT)}, 23:58, selected`)).toBeTruthy();
+    expect(screen.queryByRole('button', { name: /^Your Ghost/ })).toBeNull();
+    expect(screen.queryByText('Ghost Target')).toBeNull();
+  });
+
+  it('Anywhere: the card, the ghosts that can be raced, and Start Run races the chosen one by distance', async () => {
+    jest.mocked(ensureRunPermissions).mockResolvedValueOnce(true);
+    await render(<RunSetup />);
+    await fireEvent.press(screen.getByRole('tab', { name: 'Anywhere' }));
+    expect(screen.getByText('Run anywhere. You race Sam’s time at each distance, and the race ends at 5.14 km.')).toBeTruthy();
+    expect(screen.getByText('5.14 km · any streets')).toBeTruthy();
+    expect(button(`Sam, Riverside Loop · 5.14 km · ${DAY_OF(SAM_AT)}, 23:58, selected`)).toBeTruthy();
+    await fireEvent.press(button(`Alexandra, 5.02 km · ${DAY_OF(ALEX_AT)}, 26:10`));
+    expect(getSelection().anywhereGhostId).toBe('g-alex');
+    expect(screen.getByText('Run anywhere. You race Alexandra’s time at each distance, and the race ends at 5.02 km.')).toBeTruthy();
+    // no route here: nothing to target or compare
+    expect(screen.queryByText('Ghost Target')).toBeNull();
+    expect(screen.queryByText('Riverside Loop')).toBeNull();
+    await fireEvent.press(button('Start Run'));
+    expect(runController.startRun).toHaveBeenCalledWith({ mode: 'distance', friendGhostId: 'g-alex', source: 'gps' });
+    expect(router.push).toHaveBeenLastCalledWith('/live');
+  });
+
+  it('Anywhere: the countdown is titled “Anywhere vs Sam”', async () => {
+    mockSettings = { countdownSec: 3 };
+    jest.mocked(ensureRunPermissions).mockResolvedValueOnce(true);
+    setRunMode('anywhere');
+    await render(<RunSetup />);
+    await fireEvent.press(button('Start Run'));
+    const { getPendingStart } = jest.requireActual<typeof import('@/state/pending-start')>('@/state/pending-start');
+    expect(getPendingStart()?.title).toBe('Anywhere vs Sam');
+  });
+
+  it('a simulated Anywhere run follows a loop 300 m longer than Sam’s distance, so it can finish', async () => {
+    setRunMode('anywhere');
+    await render(<RunSetup />);
+    await fireEvent.press(button('Try a Simulated Run'));
+    const [, points, opts] = jest.mocked(startSimulatedRun).mock.calls[0];
+    expect(opts).toEqual({ mode: 'distance', friendGhostId: 'g-sam' });
+    const length = points.slice(1).reduce((sum, p, i) => sum + haversine(points[i], p), 0);
+    expect(length).toBeGreaterThan(5140 + 290);
+    expect(length).toBeLessThan(5140 + 310);
+  });
+
+  it('falls back to a route when Anywhere is chosen but no ghost can be raced', async () => {
+    mockDb.ghosts = [];
+    setRunMode('anywhere');
+    await render(<RunSetup />);
+    expect(screen.getByText('Riverside Loop')).toBeTruthy();
+    expect(button('Start Run')).toBeEnabled();
   });
 });

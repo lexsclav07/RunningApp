@@ -6,7 +6,7 @@ import { PLOT_INSETS } from '@/features/charts/gap-geometry';
 import { GhostMark, useTheme } from '@/ui';
 import { useReduceMotion } from '@/ui/use-reduce-motion';
 
-import { SPOKEN_NAME, type RaceName } from './labels';
+import { spokenName, type RaceName } from './labels';
 
 export const METER_WIDTH = 28;
 const GHOST = 18;
@@ -62,7 +62,7 @@ export function GapMeter({ advantage, scale, name, dimmed }: GapMeterProps) {
     <View
       style={[styles.meter, dimmed && styles.dimmed]}
       accessible
-      accessibilityLabel={`Gap to ${SPOKEN_NAME[name]}`}
+      accessibilityLabel={`Gap to ${spokenName(name)}`}
       accessibilityValue={{
         min: -scale,
         max: scale,

@@ -1,7 +1,7 @@
 import type { SymbolViewProps } from 'expo-symbols';
 import { StyleSheet, View } from 'react-native';
 
-import type { GpsQuality, MatchState } from '@/core';
+import { possessive, shortName, type GpsQuality, type MatchState } from '@/core';
 import { OPPONENT_LABEL, type Opponent } from '@/state/opponent';
 import { Icon, Text, space, useTheme } from '@/ui';
 
@@ -51,10 +51,27 @@ export function StatusChips({ gps, accuracy, match }: { gps: GpsQuality; accurac
   );
 }
 
-/** What stays true for the whole run: simulated, tracked only on screen, racing another run. Nothing when none applies. */
-export function RunTags({ simulated, foregroundOnly, opponent }: { simulated: boolean; foregroundOnly: boolean; opponent: Opponent | null }) {
-  const raced = opponent && opponent !== 'reference' ? OPPONENT_LABEL[opponent] : null;
-  if (!simulated && !foregroundOnly && !raced) return null;
+/** The tag's room for a friend's name: their first name, as on the Live Activity. */
+const TAG_NAME_MAX = 12;
+
+/**
+ * What stays true for the whole run: simulated, tracked only on screen, racing another run of yours or a
+ * friend's ghost ("VS SAM"). Nothing when none applies.
+ */
+export function RunTags({
+  simulated,
+  foregroundOnly,
+  opponent,
+  friend,
+}: {
+  simulated: boolean;
+  foregroundOnly: boolean;
+  opponent: Opponent | null;
+  /** The friend whose ghost this run races. */
+  friend?: string | null;
+}) {
+  const raced = !friend && opponent && opponent !== 'reference' ? OPPONENT_LABEL[opponent] : null;
+  if (!simulated && !foregroundOnly && !raced && !friend) return null;
   return (
     <View style={styles.row}>
       {simulated ? <Chip icon="wand.and.stars" text="SIMULATED" tone="warning" a11y="Simulated GPS, not a real run" /> : null}
@@ -62,6 +79,9 @@ export function RunTags({ simulated, foregroundOnly, opponent }: { simulated: bo
         <Chip icon="lock.open" text="KEEP APP OPEN" tone="warning" a11y="Only While Using location access: tracking stops if you lock the phone" />
       ) : null}
       {raced ? <Chip icon="flag.checkered" text={`VS ${raced.toUpperCase()}`} tone="ok" a11y={`Racing your ${raced.toLowerCase()}`} /> : null}
+      {friend ? (
+        <Chip icon="person.fill" text={`VS ${shortName(friend.toUpperCase(), TAG_NAME_MAX)}`} tone="ok" a11y={`Racing ${possessive(friend)} ghost`} />
+      ) : null}
     </View>
   );
 }

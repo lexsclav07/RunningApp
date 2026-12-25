@@ -72,6 +72,28 @@ describe('GapHero', () => {
     expect(screen.getByLabelText(/^Behind your reference run by 12 seconds\./)).toBeTruthy();
   });
 
+  it('a friend’s ghost: the words, VoiceOver and the meter name the friend', async () => {
+    await hero({ name: { friend: 'Sam' }, label: 'Sam’s ghost · 23:58' });
+    expect(screen.getByText('AHEAD OF SAM')).toBeTruthy();
+    expect(screen.getByText('Sam’s ghost · 23:58')).toBeTruthy();
+    expect(screen.getByRole('header', { name: '12 seconds ahead of Sam' })).toBeTruthy();
+    expect(screen.getByLabelText(/^Ahead of Sam by 12 seconds\./)).toBeTruthy();
+    expect(screen.getByLabelText('Gap to Sam')).toBeTruthy();
+  });
+
+  it.each([
+    [12, 'YOU BEAT SAM', 'Race over. You beat Sam, 12 seconds ahead of Sam', palettes.light.aheadText],
+    [-6, 'SAM WON', 'Race over. Sam won, 6 seconds behind Sam', palettes.light.behindText],
+    [1, 'YOU BEAT SAM', 'Race over. You beat Sam, on target with Sam', palettes.light.aheadText],
+    [0.2, 'DEAD HEAT', 'Race over. Dead heat, on target with Sam', palettes.light.label],
+  ])('a race that is over at %s s says %s, in words and aloud, in place of the pass words', async (gap, words, spoken, color) => {
+    await hero({ reading: reading(gap), name: { friend: 'Sam' }, over: true, lastPass: { side: gap > 0 ? 'ahead' : 'behind', runSec: 599 } });
+    expect(screen.getByText(words)).toBeTruthy();
+    expect(styleOf(words)).toMatchObject({ color });
+    expect(screen.getByRole('header', { name: spoken })).toBeTruthy();
+    expect(screen.queryByText(/PASSED/)).toBeNull();
+  });
+
   it('an unreliable reading dims and says why', async () => {
     await hero({ reliable: false, reason: 'Off route · comparison paused' });
     expect(screen.getByText('Off route · comparison paused')).toBeTruthy();
