@@ -5,5 +5,7 @@ export * from './schema';
 export * from './ids';
 export * from './runs';
 export * from './routes';
+export * from './friends';
+export * from './ghosts';
 export * from './settings';
 export * from './backup';

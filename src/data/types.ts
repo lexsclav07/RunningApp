@@ -133,6 +133,8 @@ export interface Settings {
    * after every launch). Not shown in Settings.
    */
   locationAlwaysAsked: boolean;
+  /** Your name on the ghosts you send, asked at the first send; null until then. */
+  senderName: string | null;
 }
 
 export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
@@ -152,11 +154,17 @@ export const DEFAULT_SETTINGS: Readonly<Settings> = Object.freeze({
   autoPause: false,
   countdownSec: 3,
   locationAlwaysAsked: false,
+  senderName: null,
 });
 
-export interface BackupV1 {
-  version: 1;
+/**
+ * A backup: every friend, route and completed run with its raw events. Version 2 added the friends (a
+ * version 1 file reads with none) and friend rows; parseBackup reads both.
+ */
+export interface Backup {
+  version: 1 | 2;
   exportedAt: number;
+  friends: FriendRecord[];
   routes: RouteRecord[];
   runs: (RunRecord & { events: SessionEvent[] })[];
 }

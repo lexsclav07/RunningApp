@@ -23,7 +23,7 @@ import {
   listRuns,
   migrate,
   parseBackup,
-  type BackupV1,
+  type Backup,
   type PersistedRunConfig,
   type SqlDb,
   type SqlParam,
@@ -52,7 +52,7 @@ const events = (seed: number, speed: number, startMs: number): SessionEvent[] =>
   toEvents(simulateRun(SHAPE, { speed: () => speed, startMs, seed }).fixes);
 
 /** Two routes, each with its recording and three more runs: 2 routes and 8 runs in all. */
-async function twoRouteBackup(): Promise<BackupV1> {
+async function twoRouteBackup(): Promise<Backup> {
   const src = await openNodeDb(':memory:');
   for (const name of ['A', 'B']) {
     const rec = events(name === 'A' ? 1 : 2, 2.4, T0);
@@ -164,7 +164,7 @@ function pausedRestore(db: SqlDb, fail = false) {
 
 const count = async (db: SqlDb, sql: string) => (await db.getFirstAsync<{ n: number }>(sql))!.n;
 
-let backup: BackupV1;
+let backup: Backup;
 let dir: string;
 
 beforeAll(async () => {

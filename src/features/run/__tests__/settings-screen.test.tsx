@@ -52,6 +52,15 @@ describe('Settings: what it says', () => {
     ).toBeTruthy();
   });
 
+  it('Data: a backup keeps your friends’ ghosts too', async () => {
+    await render(<SettingsScreen />);
+    expect(
+      screen.getByText(
+        'A backup holds every route and run with its raw GPS, and your friends’ ghosts, as one file you can keep in Files or iCloud Drive. Restoring only adds what’s missing. Sample data is a simulated route with five simulated runs and a friend’s ghost, marked “Sample”, so you can explore without running.',
+      ),
+    ).toBeTruthy();
+  });
+
   it('About has Privacy Policy and Support rows that open the public pages', async () => {
     await render(<SettingsScreen />);
     await fireEvent.press(screen.getByRole('button', { name: 'Privacy Policy' }));

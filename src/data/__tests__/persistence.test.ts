@@ -270,7 +270,7 @@ describe('settings, backup, migrations', () => {
     const events = recording(9);
     const { route } = await saveRecordedRoute(events);
     const backup = await exportBackup(db);
-    expect(backup.version).toBe(1);
+    expect(backup.version).toBe(2);
     expect(backup.routes.map((r) => r.id)).toEqual([route.id]);
     expect(backup.runs[0].events).toEqual(events);
   });
@@ -418,7 +418,7 @@ describe('restoring a backup', () => {
       expect(text.replace(/\n/g, '')).toBe(JSON.stringify(whole));
       const lines = text.split('\n');
       expect(lines).toHaveLength(2 + 3 + 3);
-      expect(lines[0]).toBe(`{"version":1,"exportedAt":${EXPORTED_AT},"routes":[`);
+      expect(lines[0]).toBe(`{"version":2,"exportedAt":${EXPORTED_AT},"friends":[],"routes":[`);
       expect(lines[3]).toBe('],"runs":[');
       expect(lines[7]).toBe(']}');
       expect(parseBackup(text)).toEqual(whole);
@@ -477,7 +477,7 @@ describe('restoring a backup', () => {
       expect(() => parseBackup(broken.join('\n'))).toThrow(/damaged/);
       broken[3] = '{"id":';
       expect(() => parseBackup(broken.join('\n'))).toThrow(/damaged/);
-      expect(() => parseBackup(text.replace('{"version":1,', '{"version":2,'))).toThrow(/newer version/);
+      expect(() => parseBackup(text.replace('{"version":2,', '{"version":3,'))).toThrow(/newer version/);
       expect(() => parseBackup(`${text}\nmore`)).toThrow(/damaged/);
       expect(() => parseBackup('')).toThrow(/isn’t a Ghost Pace backup/);
     });
@@ -501,7 +501,7 @@ describe('restoring a backup', () => {
     const { text } = await backupText();
     expect(() => parseBackup('not json')).toThrow(BackupError);
     expect(() => parseBackup('{"hello": 1}')).toThrow(/isn’t a Ghost Pace backup/);
-    expect(() => parseBackup(JSON.stringify({ ...JSON.parse(text), version: 2 }))).toThrow(/newer version/);
+    expect(() => parseBackup(JSON.stringify({ ...JSON.parse(text), version: 3 }))).toThrow(/newer version/);
     const damaged = JSON.parse(text);
     damaged.runs[0].events[3] = { type: 'fix', fix: { t: 'soon' } };
     expect(() => parseBackup(JSON.stringify(damaged))).toThrow(/damaged/);

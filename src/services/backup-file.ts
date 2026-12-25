@@ -1,7 +1,7 @@
 import * as DocumentPicker from 'expo-document-picker';
 import { File, FileMode } from 'expo-file-system';
 
-import { BackupReader, parseBackup, type BackupV1 } from '@/data';
+import { BackupReader, parseBackup, type Backup } from '@/data';
 
 /** Bytes read from the backup file at a time. */
 const READ_BYTES = 1 << 20;
@@ -12,7 +12,7 @@ const READ_BYTES = 1 << 20;
  * The file is read a piece at a time (BackupReader), as one string of a long history would pass the
  * JavaScript engine's longest string.
  */
-export async function pickBackup(): Promise<BackupV1 | null> {
+export async function pickBackup(): Promise<Backup | null> {
   const result = await DocumentPicker.getDocumentAsync({ type: 'application/json', copyToCacheDirectory: true, multiple: false });
   if (result.canceled || result.assets.length === 0) return null;
   const file = new File(result.assets[0].uri);

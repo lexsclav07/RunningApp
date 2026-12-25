@@ -1,9 +1,13 @@
+import { insertFriendRecord, listFriends } from './friends';
 import { getRoute, insertRouteRecord } from './routes';
 import { getRun, getRunEvents, insertRunRecord } from './runs';
 import type { SqlDb } from './sql';
-import { EFFORT_MAX, type BackupV1, type RouteRecord } from './types';
+import { EFFORT_MAX, type Backup, type FriendRecord, type RouteRecord } from './types';
 
-type BackupRun = BackupV1['runs'][number];
+type BackupRun = Backup['runs'][number];
+
+/** The version this app writes; it reads this one and every earlier one. */
+const BACKUP_VERSION = 2;
 
 /** Every route, oldest first, one at a time. */
 async function eachRoute(db: SqlDb, fn: (route: RouteRecord) => Promise<void>): Promise<void> {
@@ -13,7 +17,7 @@ async function eachRoute(db: SqlDb, fn: (route: RouteRecord) => Promise<void>): 
   }
 }
 
-/** Every completed run with its raw events, newest first, loading one at a time. */
+/** Every completed run with its raw events, newest first, loading one at a time (friends' ghosts too). */
 async function eachRun(db: SqlDb, fn: (run: BackupRun) => Promise<void>): Promise<void> {
   for (const { id } of await db.getAllAsync<{ id: string }>("SELECT id FROM runs WHERE status = 'completed' ORDER BY started_at DESC, id")) {
     const run = await getRun(db, id);
@@ -21,22 +25,27 @@ async function eachRun(db: SqlDb, fn: (run: BackupRun) => Promise<void>): Promis
   }
 }
 
-/** Everything the app stores (routes, runs with their raw GPS events), as plain JSON. Files use writeBackup. */
-export async function exportBackup(db: SqlDb, exportedAt = Date.now()): Promise<BackupV1> {
+/**
+ * Everything the app stores (friends, routes, runs with their raw GPS events, friends' ghosts among
+ * them), as plain JSON. Files use writeBackup.
+ */
+export async function exportBackup(db: SqlDb, exportedAt = Date.now()): Promise<Backup> {
+  const friends = await listFriends(db);
   const routes: RouteRecord[] = [];
   const runs: BackupRun[] = [];
   await eachRoute(db, async (route) => void routes.push(route));
   await eachRun(db, async (run) => void runs.push(run));
-  return { version: 1, exportedAt, routes, runs };
+  return { version: BACKUP_VERSION, exportedAt, friends, routes, runs };
 }
 
 /**
  * Writes the backup file's text piece by piece, holding one route or run at a time, so a backup works at
  * any history size (one string of it all would pass the JavaScript engine's longest string after a few
  * hundred runs). The text is exportBackup's JSON with a line break before each route and run and before the
- * closing brackets, so it reads as the same JSON, and BackupReader can read it a line at a time:
+ * closing brackets, so it reads as the same JSON, and BackupReader can read it a line at a time. The
+ * friends (few, and small) are in the first line:
  *
- *   {"version":1,"exportedAt":…,"routes":[
+ *   {"version":2,"exportedAt":…,"friends":[…],"routes":[
  *   {route},
  *   {route}
  *   ],"runs":[
@@ -44,7 +53,8 @@ export async function exportBackup(db: SqlDb, exportedAt = Date.now()): Promise<
  *   ]}
  */
 export async function writeBackup(db: SqlDb, write: (text: string) => Promise<void>, exportedAt = Date.now()): Promise<void> {
-  await write(`{"version":1,"exportedAt":${JSON.stringify(exportedAt)},"routes":[`);
+  const friends = await listFriends(db);
+  await write(`{"version":${BACKUP_VERSION},"exportedAt":${JSON.stringify(exportedAt)},"friends":${JSON.stringify(friends)},"routes":[`);
   let n = 0;
   await eachRoute(db, (route) => write(`${n++ > 0 ? ',' : ''}\n${JSON.stringify(route)}`));
   await write('\n],"runs":[');
@@ -70,6 +80,25 @@ const isNumOrNull = (x: unknown) => x === null || x === undefined || isNum(x);
 const isPositive = (x: unknown) => isNum(x) && x > 0;
 const MARKERS = new Set(['start', 'pause', 'resume', 'finish']);
 const COMPARISON_MODES = new Set(['baseline', 'ghost', 'both']);
+const MODES = new Set(['record', 'route', 'distance']);
+const SOURCES = new Set(['gps', 'simulated', 'friend']);
+const isNone = (x: unknown) => x === null || x === undefined;
+
+const validFriend = (f: unknown) => isObj(f) && isStr(f.id) && typeof f.name === 'string' && isStr(f.sentKey) && isNum(f.createdAt);
+
+/** The friend a race of yours was against (PersistedRunConfig.friend), or none. */
+const validFriendRace = (f: unknown) =>
+  isNone(f) ||
+  (isObj(f) &&
+    isStr(f.ghostId) &&
+    isStr(f.friendId) &&
+    typeof f.name === 'string' &&
+    isNum(f.finishSec) &&
+    isNum(f.distance) &&
+    typeof f.simulated === 'boolean');
+
+/** A friend's ghost has its friend and ghost ids; no other run has either. */
+const validFriendIds = (r: Obj) => (r.source === 'friend' ? isStr(r.friendId) && isStr(r.ghostId) : isNone(r.friendId) && isNone(r.ghostId));
 
 function validEvent(e: unknown): boolean {
   if (!isObj(e)) return false;
@@ -128,11 +157,13 @@ function validRun(r: unknown): boolean {
   return (
     isObj(r) &&
     isStr(r.id) &&
-    (r.mode === 'record' || r.mode === 'route') &&
+    MODES.has(r.mode as string) &&
     r.status === 'completed' &&
-    (r.source === 'gps' || r.source === 'simulated') &&
+    SOURCES.has(r.source as string) &&
+    validFriendIds(r) &&
     isNum(r.startedAt) &&
     isObj(r.config) &&
+    validFriendRace(r.config.friend) &&
     validSummary(r.summary) &&
     isNumOrNull(r.finishSec) &&
     isNumOrNull(r.distance) &&
@@ -147,8 +178,18 @@ const NOT_A_BACKUP = 'This file isn’t a Ghost Pace backup.';
 const NEWER_VERSION = 'This backup comes from a newer version of Ghost Pace. Update the app, then try again.';
 const DAMAGED = 'This backup is damaged and can’t be restored.';
 
+/** Versions this app reads: a later one says "newer version" (as version 1 apps do for version 2). */
+const readable = (version: unknown): version is 1 | 2 => version === 1 || version === BACKUP_VERSION;
+
+/** A backup's friends: version 1 had none. */
+function friendsOf(version: 1 | 2, friends: unknown): FriendRecord[] {
+  if (version === 1) return [];
+  if (!Array.isArray(friends) || !friends.every(validFriend)) throw new BackupError(DAMAGED);
+  return friends as FriendRecord[];
+}
+
 /** A backup's whole text in one string (an earlier version's file, which is one line, or any JSON layout). */
-function parseWhole(text: string): BackupV1 {
+function parseWhole(text: string): Backup {
   let data: unknown;
   try {
     data = JSON.parse(text);
@@ -156,11 +197,18 @@ function parseWhole(text: string): BackupV1 {
     throw new BackupError(NOT_A_BACKUP);
   }
   if (!isObj(data) || !Array.isArray(data.routes) || !Array.isArray(data.runs)) throw new BackupError(NOT_A_BACKUP);
-  if (data.version !== 1) throw new BackupError(NEWER_VERSION);
+  if (!readable(data.version)) throw new BackupError(NEWER_VERSION);
+  const friends = friendsOf(data.version, data.friends);
   const badRoute = data.routes.findIndex((r) => !validRoute(r));
   const badRun = data.runs.findIndex((r) => !validRun(r));
   if (badRoute !== -1 || badRun !== -1) throw new BackupError(DAMAGED);
-  return data as unknown as BackupV1;
+  return {
+    version: data.version,
+    exportedAt: data.exportedAt as number,
+    friends,
+    routes: data.routes as RouteRecord[],
+    runs: data.runs as BackupRun[],
+  };
 }
 
 /** One route or run line of writeBackup's layout ("{…}" or "{…},"), checked. */
@@ -184,7 +232,9 @@ export class BackupReader {
   private state: 'start' | 'routes' | 'runs' | 'end' | 'whole' = 'start';
   /** Text after the last line break (in 'whole' state: all of it). */
   private pending: string[] = [];
+  private version: 1 | 2 = 1;
   private exportedAt = 0;
+  private friends: FriendRecord[] = [];
   private readonly routes: RouteRecord[] = [];
   private readonly runs: BackupRun[] = [];
 
@@ -200,12 +250,12 @@ export class BackupReader {
     if (from < text.length) this.pending.push(text.slice(from));
   }
 
-  end(): BackupV1 {
+  end(): Backup {
     if (this.state === 'start' || this.state === 'whole') return parseWhole(this.pending.join(''));
     const last = this.takePending();
     if (last.trim() !== '') this.line(last);
     if (this.state !== 'end') throw new BackupError(DAMAGED);
-    return { version: 1, exportedAt: this.exportedAt, routes: this.routes, runs: this.runs };
+    return { version: this.version, exportedAt: this.exportedAt, friends: this.friends, routes: this.routes, runs: this.runs };
   }
 
   /** The text since the last line break, without a carriage return a copy may have added. */
@@ -230,9 +280,11 @@ export class BackupReader {
           throw new BackupError(NOT_A_BACKUP);
         }
         if (!isObj(header)) throw new BackupError(NOT_A_BACKUP);
-        if (header.version !== 1) throw new BackupError(NEWER_VERSION);
+        if (!readable(header.version)) throw new BackupError(NEWER_VERSION);
         if (!isNum(header.exportedAt)) throw new BackupError(DAMAGED);
+        this.version = header.version;
         this.exportedAt = header.exportedAt;
+        this.friends = friendsOf(header.version, header.friends);
         this.state = 'routes';
         return;
       }
@@ -251,7 +303,7 @@ export class BackupReader {
 }
 
 /** Reads a backup file's text, checking its shape. Throws BackupError with a message for the runner. */
-export function parseBackup(text: string): BackupV1 {
+export function parseBackup(text: string): Backup {
   const reader = new BackupReader();
   reader.push(text);
   return reader.end();
@@ -267,26 +319,59 @@ export interface RestoreResult {
 }
 
 /**
- * Restores a backup into the database, in one transaction (all or nothing). It only adds: a route or run
- * whose id is already here is kept as it is, so restoring the same backup twice changes nothing, and
- * restoring onto a phone with newer runs merges. Each run's raw events come back with it, so every
+ * Restores a backup into the database, in one transaction (all or nothing). It only adds: a friend, route
+ * or run whose id is already here is kept as it is, so restoring the same backup twice changes nothing, and
+ * restoring onto a phone with newer runs merges. A friend already here under another id (the same name
+ * sent, `sentKey`) takes the backup's ghosts and races, and a ghost already here (the same ghost on the
+ * same route, or its home row) isn't added twice. Each run's raw events come back with it, so every
  * summary can be recomputed as before.
  */
-export async function importBackup(db: SqlDb, backup: BackupV1): Promise<RestoreResult> {
+export async function importBackup(db: SqlDb, backup: Backup): Promise<RestoreResult> {
   const result: RestoreResult = { routes: 0, runs: 0, alreadyHere: 0, incomplete: 0 };
   await db.withTransactionAsync(async () => {
+    // the backup's friend ids, as they are on this phone
+    const friendIds = new Map<string, string>();
+    const here = await db.getAllAsync<{ id: string; sent_key: string }>('SELECT id, sent_key FROM friends');
+    const hereIds = new Set(here.map((f) => f.id));
+    const byKey = new Map(here.map((f) => [f.sent_key, f.id]));
+    for (const f of backup.friends ?? []) {
+      const known = hereIds.has(f.id) ? f.id : byKey.get(f.sentKey);
+      if (known === undefined) {
+        await insertFriendRecord(db, f);
+        hereIds.add(f.id);
+        byKey.set(f.sentKey, f.id);
+      }
+      friendIds.set(f.id, known ?? f.id);
+    }
+    const friendHere = (id: string) => friendIds.get(id) ?? id;
     const runIds = new Set((await db.getAllAsync<{ id: string }>('SELECT id FROM runs')).map((r) => r.id));
     const routeIds = new Set((await db.getAllAsync<{ id: string }>('SELECT id FROM routes')).map((r) => r.id));
+    const ghostKey = (ghostId: string, routeId: string | null) => `${ghostId}|${routeId ?? ''}`;
+    const ghostRows = new Set(
+      (await db.getAllAsync<{ ghost_id: string; route_id: string | null }>("SELECT ghost_id, route_id FROM runs WHERE source = 'friend'")).map(
+        (r) => ghostKey(r.ghost_id, r.route_id),
+      ),
+    );
     for (const { events, ...run } of backup.runs) {
-      if (runIds.has(run.id)) {
+      const ghost = run.source === 'friend' && run.ghostId ? ghostKey(run.ghostId, run.routeId) : null;
+      if (runIds.has(run.id) || (ghost !== null && ghostRows.has(ghost))) {
         result.alreadyHere++;
         continue;
       }
+      const config = run.config.friend ? { ...run.config, friend: { ...run.config.friend, friendId: friendHere(run.config.friend.friendId) } } : run.config;
       await insertRunRecord(
         db,
-        { ...run, effort: run.effort ?? null, note: run.note ?? null, friendId: run.friendId ?? null, ghostId: run.ghostId ?? null },
+        {
+          ...run,
+          config,
+          effort: run.effort ?? null,
+          note: run.note ?? null,
+          friendId: run.friendId ? friendHere(run.friendId) : null,
+          ghostId: run.ghostId ?? null,
+        },
         events,
       );
+      if (ghost !== null) ghostRows.add(ghost);
       runIds.add(run.id);
       result.runs++;
     }

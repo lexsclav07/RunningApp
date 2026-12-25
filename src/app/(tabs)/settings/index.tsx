@@ -5,7 +5,7 @@ import { useCallback, useState } from 'react';
 import { Alert, StyleSheet, Switch, View } from 'react-native';
 
 import type { PrimaryComparison } from '@/core';
-import { importBackup, type BackupV1, type Settings } from '@/data';
+import { importBackup, type Backup, type Settings } from '@/data';
 import { hasSampleData, removeSampleData, seedSampleData } from '@/dev/sample-data';
 import { pickBackup } from '@/services/backup-file';
 import { shareBackup } from '@/services/export';
@@ -61,7 +61,7 @@ export default function SettingsScreen() {
   };
 
   const restore = async () => {
-    let backup: BackupV1;
+    let backup: Backup;
     try {
       const picked = await pickBackup();
       if (picked === null) return;
@@ -193,7 +193,7 @@ export default function SettingsScreen() {
 
       <ListSection
         header="Data"
-        footer="A backup holds every route and run with its raw GPS, as one file you can keep in Files or iCloud Drive. Restoring only adds what’s missing. Sample data is a simulated route with five simulated runs, marked “Sample”, so you can explore without running."
+        footer="A backup holds every route and run with its raw GPS, and your friends’ ghosts, as one file you can keep in Files or iCloud Drive. Restoring only adds what’s missing. Sample data is a simulated route with five simulated runs and a friend’s ghost, marked “Sample”, so you can explore without running."
       >
         <ListRow
           icon="square.and.arrow.up"

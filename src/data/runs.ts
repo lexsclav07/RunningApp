@@ -242,18 +242,19 @@ export async function getRun(db: SqlDb, id: string): Promise<RunRecord | null> {
 /**
  * Runs, newest first. Friends' ghosts (source 'friend') are left out unless `friends` asks for them
  * ('only' or 'include'), so a list of runs is always yours: their runs never reach a best, a total or a
- * choice of what to race by accident.
+ * choice of what to race by accident. `routeId: null` asks for the runs on no route.
  */
 export async function listRuns(
   db: SqlDb,
-  filter: { routeId?: string; status?: RunStatus; friends?: 'exclude' | 'only' | 'include' } = {},
+  filter: { routeId?: string | null; status?: RunStatus; friends?: 'exclude' | 'only' | 'include' } = {},
 ): Promise<RunRecord[]> {
   const where: string[] = [];
   const params: SqlParam[] = [];
   const friends = filter.friends ?? 'exclude';
   if (friends === 'exclude') where.push("source <> 'friend'");
   else if (friends === 'only') where.push("source = 'friend'");
-  if (filter.routeId !== undefined) {
+  if (filter.routeId === null) where.push('route_id IS NULL');
+  else if (filter.routeId !== undefined) {
     where.push('route_id = ?');
     params.push(filter.routeId);
   }
