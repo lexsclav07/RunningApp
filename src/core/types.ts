@@ -126,5 +126,11 @@ export interface RunSummary {
     baselineSeries: { d: number; advantage: number }[];   // ≤ 200 points, for charts
     ghostSeries: { d: number; advantage: number }[];
     offRouteSec: number;
+    /**
+     * Distance run (m) before the first reading on the route, minus that reading's progress: how far
+     * before the route start the run began (negative when it began past the start). Absent when no
+     * reading was on the route, and in summaries saved before friend ghosts.
+     */
+    leadInM?: number;
   };
 }

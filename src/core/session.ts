@@ -99,6 +99,12 @@ interface RouteRun {
   prevFixRunSec: number | null;
   /** Last matched (progress, run time). */
   lastOn: ProgressSample | null;
+  /**
+   * Distance run (m) before the first matched fix minus that fix's progress; null before one. The matcher
+   * acquires anywhere in the first 150 m and nothing counts as off route until then, so this is what
+   * shows a run that began well before the route start (see fitGhostToRoute).
+   */
+  leadInM: number | null;
   /** Matched samples from the latest one at or before (now − FINISH_SPEED_WINDOW_SEC) onwards. */
   recent: ProgressSample[];
   baseline: ComparisonReading | null;
@@ -270,6 +276,7 @@ export class RunSession {
         baselineSeries: downsample(r.baselineSeries),
         ghostSeries: downsample(r.ghostSeries),
         offRouteSec: r.offRouteSec,
+        ...(r.leadInM !== null ? { leadInM: r.leadInM } : {}),
       },
     };
   }
@@ -332,7 +339,7 @@ export class RunSession {
     this.activeDist.push(total);
     this.activeRunSec.push(runSec);
     this.km.push(total, runSec);
-    if (this.route) this.matchFix(this.route, fix, runSec);
+    if (this.route) this.matchFix(this.route, fix, runSec, total);
   }
 
   /** Moving when the reported (Doppler) speed is ≥ MOVING_SPEED; without one, while there is a current pace. */
@@ -341,7 +348,7 @@ export class RunSession {
     return this.pace.current(runSec) !== null;
   }
 
-  private matchFix(r: RouteRun, fix: GpsFix, runSec: number): void {
+  private matchFix(r: RouteRun, fix: GpsFix, runSec: number, distance: number): void {
     if (r.finishedSec !== null) return; // frozen at the route finish
     if (r.prevFixRunSec !== null && r.match.state === 'offRoute') r.offRouteSec += runSec - r.prevFixRunSec;
     r.prevFixRunSec = runSec;
@@ -354,6 +361,7 @@ export class RunSession {
     if (!isMatched(m, fix)) return;
 
     const progress = m.progress;
+    if (r.leadInM === null) r.leadInM = distance - progress;
     const prev = r.lastOn ?? { progress, runSec };
     r.lastOn = { progress, runSec };
     r.recent.push({ progress, runSec });
@@ -503,6 +511,7 @@ function createRouteRun(config: SessionConfig): RouteRun {
     sawFix: false,
     prevFixRunSec: null,
     lastOn: null,
+    leadInM: null,
     recent: [],
     baseline: null,
     ghostReading: null,
