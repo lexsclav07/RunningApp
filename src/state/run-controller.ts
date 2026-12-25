@@ -62,7 +62,7 @@ export interface RunControllerDeps {
 export interface ControllerState {
   status: 'idle' | 'active';
   runId: string | null;
-  mode: 'record' | 'route' | null;
+  mode: 'record' | 'route' | 'distance' | null;
   routeId: string | null;
   routeName: string | null;
   source: RunSource;
@@ -545,7 +545,7 @@ export class RunController {
       lastPass: a.lastPass,
       referenceFinishSec: a.referenceFinishSec,
       targetFinishSec: a.persisted.targetFinishSec,
-      opponent: a.persisted.mode === 'route' ? (a.persisted.opponent ?? 'reference') : null,
+      opponent: a.persisted.mode === 'route' && a.persisted.opponent !== 'friend' ? (a.persisted.opponent ?? 'reference') : null,
       snapshot: snap,
     };
     this.emit();

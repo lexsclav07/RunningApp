@@ -78,6 +78,8 @@ function sampleRun(
     isSample: true,
     effort,
     note,
+    friendId: null,
+    ghostId: null,
   };
   return { run, events };
 }

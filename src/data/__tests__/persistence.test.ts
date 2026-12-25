@@ -284,12 +284,15 @@ describe('settings, backup, migrations', () => {
 
   it('a version 1 database upgrades in place: runs are kept, unrated and without notes', async () => {
     await saveRecordedRoute(recording(10));
-    // turn the file back into a version 1 database (before effort and notes existed)
-    await db.execAsync('ALTER TABLE runs DROP COLUMN effort; ALTER TABLE runs DROP COLUMN note; PRAGMA user_version = 1');
+    // turn the file back into a version 1 database (before effort and notes, and friends, existed)
+    await db.execAsync(
+      'DROP INDEX runs_ghost; ALTER TABLE runs DROP COLUMN ghost_id; ALTER TABLE runs DROP COLUMN friend_id; DROP TABLE friends;' +
+        'ALTER TABLE runs DROP COLUMN effort; ALTER TABLE runs DROP COLUMN note; PRAGMA user_version = 1',
+    );
     await db.closeAsync();
     db = await openNodeDb(path);
     const run = await getRun(db, 'rec-1');
-    expect(run).toMatchObject({ id: 'rec-1', status: 'completed', effort: null, note: null });
+    expect(run).toMatchObject({ id: 'rec-1', status: 'completed', effort: null, note: null, friendId: null, ghostId: null });
     await updateRunNotes(db, 'rec-1', { effort: 4 });
     expect((await getRun(db, 'rec-1'))?.effort).toBe(4);
   });

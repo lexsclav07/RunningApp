@@ -23,6 +23,8 @@ function run(over: Partial<RunRecord>): RunRecord {
     isSample: false,
     effort: null,
     note: null,
+    friendId: null,
+    ghostId: null,
     ...over,
   };
 }

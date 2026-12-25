@@ -13,8 +13,8 @@ import { raceSeries, verdict } from './race';
 import { recordName, recordsSetByRun } from './records';
 
 /** The earlier run that was raced, as a row title and within a sentence. */
-const RACED_TITLE = { reference: 'Reference Run', best: 'Your Best Run', latest: 'Your Last Run' } as const;
-const RACED_NAME = { reference: 'reference run', best: 'best run', latest: 'last run' } as const;
+const RACED_TITLE = { reference: 'Reference Run', best: 'Your Best Run', latest: 'Your Last Run', friend: 'Friend’s Ghost' } as const;
+const RACED_NAME = { reference: 'reference run', best: 'best run', latest: 'last run', friend: 'friend’s ghost' } as const;
 
 const GRAPH_HEIGHT = 180;
 /** Largest text in the splits table: four columns have to fit. */

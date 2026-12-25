@@ -2,7 +2,7 @@ import { File, Paths } from 'expo-file-system';
 import * as Sharing from 'expo-sharing';
 
 import { activeFixes, toGpx } from '@/core';
-import { getRunEvents, writeBackup, type RouteRecord, type SqlDb } from '@/data';
+import { getRun, getRunEvents, isFriendRun, writeBackup, type RouteRecord, type SqlDb } from '@/data';
 
 const safeName = (s: string) => s.replace(/[^\w\- ]+/g, '').trim().replace(/\s+/g, '-') || 'route';
 
@@ -13,14 +13,23 @@ async function writeAndShare(name: string, content: string, mimeType: string, UT
   await Sharing.shareAsync(file.uri, { mimeType, UTI, dialogTitle: name });
 }
 
-/** Shares a route as GPX: its recorded track (with times) when available, else its geometry. */
-export async function shareRouteGpx(db: SqlDb, route: RouteRecord): Promise<void> {
-  const fixes = activeFixes(await getRunEvents(db, route.baselineRunId));
+/**
+ * A route as GPX: its recorded track (with times) when available, else its geometry. A route made from a
+ * friend's ghost gives its geometry only: the timed track is theirs, not yours to pass on.
+ */
+export async function routeGpx(db: SqlDb, route: RouteRecord): Promise<string> {
+  const baseline = await getRun(db, route.baselineRunId);
+  const fixes = baseline && !isFriendRun(baseline) ? activeFixes(await getRunEvents(db, baseline.id)) : [];
   const points =
     fixes.length > 1
       ? fixes.map((f) => ({ lat: f.lat, lon: f.lon, ele: f.alt, t: f.t }))
       : route.geometry.points.map((p) => ({ lat: p.lat, lon: p.lon, ele: p.ele }));
-  await writeAndShare(`${safeName(route.name)}.gpx`, toGpx({ name: route.name, points }), 'application/gpx+xml', 'com.topografix.gpx');
+  return toGpx({ name: route.name, points });
+}
+
+/** Shares a route as GPX (routeGpx). */
+export async function shareRouteGpx(db: SqlDb, route: RouteRecord): Promise<void> {
+  await writeAndShare(`${safeName(route.name)}.gpx`, await routeGpx(db, route), 'application/gpx+xml', 'com.topografix.gpx');
 }
 
 /** Shares one run's GPS track as GPX. */

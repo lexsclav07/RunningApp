@@ -282,7 +282,11 @@ export async function importBackup(db: SqlDb, backup: BackupV1): Promise<Restore
         result.alreadyHere++;
         continue;
       }
-      await insertRunRecord(db, { ...run, effort: run.effort ?? null, note: run.note ?? null }, events);
+      await insertRunRecord(
+        db,
+        { ...run, effort: run.effort ?? null, note: run.note ?? null, friendId: run.friendId ?? null, ghostId: run.ghostId ?? null },
+        events,
+      );
       runIds.add(run.id);
       result.runs++;
     }

@@ -1,9 +1,18 @@
-import { gainLoss, type Climb, type ComparisonMode, type RouteGeometry, type RunSummary, type TargetSpec, type TimeProfile } from '@/core';
+import {
+  UNNAMED_SENDER,
+  gainLoss,
+  type Climb,
+  type ComparisonMode,
+  type RouteGeometry,
+  type RunSummary,
+  type TargetSpec,
+  type TimeProfile,
+} from '@/core';
 
 import { newId } from './ids';
 import { copyRun, getRun, updateRunSummary } from './runs';
 import type { SqlDb } from './sql';
-import type { RouteListItem, RouteRecord } from './types';
+import { isFriendRun, type RouteListItem, type RouteRecord } from './types';
 
 interface RouteRow {
   id: string;
@@ -95,10 +104,13 @@ export async function createRouteFromRun(
 }
 
 /**
- * Route library rows over completed runs. The last run and the count include every run. The best time
- * counts only the runs that count toward bests, by the rule in src/state/counted-runs.ts (keep the two the
- * same): the sample route's sample runs; on any other route real GPS runs, and simulated ones too when the
- * route's own recording was simulated. Null when none has finished.
+ * Route library rows over your completed runs: friends' ghosts (source 'friend') never count in the best,
+ * the last run, the count or the order (which also picks the Run tab's default route); they are counted
+ * apart, in `friendGhosts`. The last run and the count include every run of yours. The best time counts
+ * only the runs that count toward bests, by the rule in src/state/counted-runs.ts (keep the two the same):
+ * the sample route's sample runs; on any other route real GPS runs, and simulated ones too when the route's
+ * own recording was simulated. Null when none has finished. `fromFriend` names the friend whose ghost is
+ * the route's baseline (a route added from a ghost).
  */
 export async function listRoutes(db: SqlDb): Promise<RouteListItem[]> {
   const rows = await db.getAllAsync<{
@@ -110,15 +122,22 @@ export async function listRoutes(db: SqlDb): Promise<RouteListItem[]> {
     best: number | null;
     last_run: number | null;
     runs: number;
+    friend_ghosts: number;
+    from_friend: string | null;
   }>(
     `SELECT r.id, r.name, r.length_m, r.elevation_gain, r.is_sample,
-            MIN(CASE WHEN r.is_sample = 1 THEN CASE WHEN u.is_sample = 1 THEN u.finish_sec END
-                     WHEN u.is_sample = 0 AND (u.source = 'gps' OR b.source = 'simulated') THEN u.finish_sec END) AS best,
-            MAX(u.started_at) AS last_run, COUNT(u.id) AS runs
+            MIN(CASE WHEN r.is_sample = 1 THEN CASE WHEN u.is_sample = 1 AND u.source <> 'friend' THEN u.finish_sec END
+                     WHEN u.is_sample = 0 AND (u.source = 'gps' OR (u.source = 'simulated' AND b.source = 'simulated'))
+                       THEN u.finish_sec END) AS best,
+            MAX(u.started_at) AS last_run, COUNT(u.id) AS runs,
+            (SELECT COUNT(*) FROM runs g WHERE g.route_id = r.id AND g.status = 'completed' AND g.source = 'friend') AS friend_ghosts,
+            CASE WHEN b.source = 'friend' THEN COALESCE(f.name, ?) END AS from_friend
        FROM routes r
        LEFT JOIN runs b ON b.id = r.baseline_run_id
-       LEFT JOIN runs u ON u.route_id = r.id AND u.status = 'completed'
+       LEFT JOIN friends f ON f.id = b.friend_id
+       LEFT JOIN runs u ON u.route_id = r.id AND u.status = 'completed' AND u.source <> 'friend'
       GROUP BY r.id ORDER BY COALESCE(MAX(u.started_at), r.created_at) DESC`,
+    [UNNAMED_SENDER],
   );
   return rows.map((r) => ({
     id: r.id,
@@ -129,6 +148,8 @@ export async function listRoutes(db: SqlDb): Promise<RouteListItem[]> {
     lastRunAt: r.last_run,
     runCount: r.runs,
     isSample: r.is_sample === 1,
+    friendGhosts: r.friend_ghosts,
+    fromFriend: r.from_friend,
   }));
 }
 
@@ -180,9 +201,11 @@ export async function getRunProfile(db: SqlDb, runId: string): Promise<TimeProfi
   return r && r.completed ? r.profile : null;
 }
 
-async function assertUsableReference(db: SqlDb, routeId: string, runId: string): Promise<void> {
+async function assertUsableReference(db: SqlDb, routeId: string, runId: string, ownOnly: string): Promise<void> {
   const run = await getRun(db, runId);
   if (!run || run.routeId !== routeId) throw new Error('That run is not on this route.');
+  // a friend's ghost is raced from Friends' Ghosts, never chosen as one of your runs
+  if (isFriendRun(run)) throw new Error(ownOnly);
   if (run.status !== 'completed' || !run.summary?.route?.completed) {
     throw new Error('Only a run that completed the whole route can be a reference.');
   }
@@ -190,13 +213,13 @@ async function assertUsableReference(db: SqlDb, routeId: string, runId: string):
 
 /** Chooses which completed run future runs compare against. Never touches the original baseline. */
 export async function setReferenceRun(db: SqlDb, routeId: string, runId: string): Promise<void> {
-  await assertUsableReference(db, routeId, runId);
+  await assertUsableReference(db, routeId, runId, 'Only your own runs can be a reference.');
   await db.runAsync('UPDATE routes SET reference_run_id = ? WHERE id = ?', [runId, routeId]);
 }
 
 /** Explicitly replaces the original baseline (history's "change from baseline" then uses this run). */
 export async function replaceBaseline(db: SqlDb, routeId: string, runId: string): Promise<void> {
-  await assertUsableReference(db, routeId, runId);
+  await assertUsableReference(db, routeId, runId, 'Only your own runs can be the baseline.');
   await db.runAsync('UPDATE routes SET baseline_run_id = ? WHERE id = ?', [runId, routeId]);
 }
 

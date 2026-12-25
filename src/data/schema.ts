@@ -66,6 +66,19 @@ const MIGRATIONS: string[] = [
   ALTER TABLE runs ADD COLUMN effort INTEGER;
   ALTER TABLE runs ADD COLUMN note TEXT;
   `,
+  // 3: friends, and their ghosts as runs with source 'friend' (friend_id and ghost_id set if and only if so)
+  `
+  CREATE TABLE friends (
+    id TEXT PRIMARY KEY NOT NULL,
+    name TEXT NOT NULL,       -- shown, renameable
+    sent_key TEXT NOT NULL,   -- cleaned sender name, lowercased: later files join this friend
+    created_at INTEGER NOT NULL
+  );
+  CREATE UNIQUE INDEX friends_sent_key ON friends (sent_key);
+  ALTER TABLE runs ADD COLUMN friend_id TEXT;
+  ALTER TABLE runs ADD COLUMN ghost_id TEXT;
+  CREATE INDEX runs_ghost ON runs (ghost_id) WHERE ghost_id IS NOT NULL;
+  `,
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

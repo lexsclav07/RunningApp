@@ -51,6 +51,8 @@ function run(id: string, daysAgo: number, finish: number | null, margin: number 
     isSample: false,
     effort: null,
     note: null,
+    friendId: null,
+    ghostId: null,
     summary: {
       runSec: finish ?? 300,
       route: { completed, finishSec: finish, profile: profile(finish ?? 300, midway), baselineFinalAdvantage: margin, ghostFinalAdvantage: null, baselineSeries: series, ghostSeries: [] },
@@ -68,6 +70,8 @@ const listed = (id: string, name: string, o: Partial<RouteListItem> = {}): Route
   lastRunAt: Date.now() - DAY,
   runCount: 1,
   isSample: false,
+  friendGhosts: 0,
+  fromFriend: null,
   ...o,
 });
 

@@ -1,5 +1,5 @@
 import { formatDistance, personalRecords, recordsSetBy, type PersonalRecords, type RecordRun } from '@/core';
-import type { RunRecord } from '@/data';
+import { isFriendRun, type RunRecord } from '@/data';
 
 import { countedRuns } from './activity';
 
@@ -24,10 +24,10 @@ export function recordsFor(runs: readonly RunRecord[] | undefined): { records: P
 
 /**
  * The records `run` set when it was run, among runs of its own kind (real runs with real runs, sample runs
- * with sample runs). Simulated runs never set records: null.
+ * with sample runs). Simulated runs and friends' ghosts never set records: null.
  */
 export function recordsSetByRun(run: RunRecord, all: readonly RunRecord[]): { distances: number[]; longest: boolean } | null {
-  if (run.source !== 'gps' && !run.isSample) return null;
-  const peers = all.filter((r) => (run.isSample ? r.isSample : !r.isSample && r.source === 'gps'));
+  if (isFriendRun(run) || (run.source !== 'gps' && !run.isSample)) return null;
+  const peers = all.filter((r) => !isFriendRun(r) && (run.isSample ? r.isSample : !r.isSample && r.source === 'gps'));
   return recordsSetBy(toRecordRun(run), peers.map(toRecordRun));
 }

@@ -1,14 +1,14 @@
-import type { GpsFix, RunSummary, SessionEvent } from '@/core';
+import type { GpsFix, RunSummary, SessionEvent, SessionMode } from '@/core';
 
 import type { SqlDb, SqlParam } from './sql';
-import { EFFORT_MAX, NOTE_MAX_LENGTH, type PersistedRunConfig, type RunRecord, type RunStatus, type RunSource } from './types';
+import { EFFORT_MAX, NOTE_MAX_LENGTH, type PersistedRunConfig, type RunRecord, type RunStatus, type StoredRunSource } from './types';
 
 interface RunRow {
   id: string;
   route_id: string | null;
-  mode: 'record' | 'route';
+  mode: SessionMode;
   status: RunStatus;
-  source: RunSource;
+  source: StoredRunSource;
   started_at: number;
   ended_at: number | null;
   config_json: string;
@@ -18,6 +18,8 @@ interface RunRow {
   is_sample: number;
   effort: number | null;
   note: string | null;
+  friend_id: string | null;
+  ghost_id: string | null;
 }
 
 interface FixRow {
@@ -39,7 +41,7 @@ interface MarkerRow {
 }
 
 const RUN_COLUMNS =
-  'id, route_id, mode, status, source, started_at, ended_at, config_json, summary_json, finish_sec, distance_m, is_sample';
+  'id, route_id, mode, status, source, started_at, ended_at, config_json, summary_json, finish_sec, distance_m, is_sample, friend_id, ghost_id';
 /** Columns read into a RunRecord (RUN_COLUMNS are the ones a new run is created with). */
 const RUN_SELECT = `${RUN_COLUMNS}, effort, note`;
 
@@ -59,6 +61,8 @@ function toRecord(r: RunRow): RunRecord {
     isSample: r.is_sample === 1,
     effort: r.effort ?? null,
     note: r.note ?? null,
+    friendId: r.friend_id ?? null,
+    ghostId: r.ghost_id ?? null,
   };
 }
 
@@ -73,7 +77,7 @@ export async function createActiveRun(
   const { id, startedAt, config } = args;
   await db.withTransactionAsync(async () => {
     await db.runAsync(
-      `INSERT INTO runs (${RUN_COLUMNS}) VALUES (?, ?, ?, 'active', ?, ?, NULL, ?, NULL, NULL, NULL, ?)`,
+      `INSERT INTO runs (${RUN_COLUMNS}) VALUES (?, ?, ?, 'active', ?, ?, NULL, ?, NULL, NULL, NULL, ?, NULL, NULL)`,
       [id, config.routeId, config.mode, config.source, startedAt, JSON.stringify(config), args.isSample ? 1 : 0],
     );
   });
@@ -130,7 +134,7 @@ async function insertEvents(db: SqlDb, runId: string, events: readonly SessionEv
 export async function insertRunRecord(db: SqlDb, run: RunRecord, events: readonly SessionEvent[]): Promise<void> {
   await db.runAsync('DELETE FROM run_fixes WHERE run_id = ?', [run.id]);
   await db.runAsync('DELETE FROM run_markers WHERE run_id = ?', [run.id]);
-  await db.runAsync(`INSERT INTO runs (${RUN_SELECT}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
+  await db.runAsync(`INSERT INTO runs (${RUN_SELECT}) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, [
     run.id,
     run.routeId,
     run.mode,
@@ -143,6 +147,8 @@ export async function insertRunRecord(db: SqlDb, run: RunRecord, events: readonl
     run.finishSec,
     run.distance,
     run.isSample ? 1 : 0,
+    run.friendId ?? null,
+    run.ghostId ?? null,
     run.effort ?? null,
     run.note ?? null,
   ]);
@@ -233,10 +239,20 @@ export async function getRun(db: SqlDb, id: string): Promise<RunRecord | null> {
   return row ? toRecord(row) : null;
 }
 
-/** Runs, newest first. */
-export async function listRuns(db: SqlDb, filter: { routeId?: string; status?: RunStatus } = {}): Promise<RunRecord[]> {
+/**
+ * Runs, newest first. Friends' ghosts (source 'friend') are left out unless `friends` asks for them
+ * ('only' or 'include'), so a list of runs is always yours: their runs never reach a best, a total or a
+ * choice of what to race by accident.
+ */
+export async function listRuns(
+  db: SqlDb,
+  filter: { routeId?: string; status?: RunStatus; friends?: 'exclude' | 'only' | 'include' } = {},
+): Promise<RunRecord[]> {
   const where: string[] = [];
   const params: SqlParam[] = [];
+  const friends = filter.friends ?? 'exclude';
+  if (friends === 'exclude') where.push("source <> 'friend'");
+  else if (friends === 'only') where.push("source = 'friend'");
   if (filter.routeId !== undefined) {
     where.push('route_id = ?');
     params.push(filter.routeId);
@@ -254,21 +270,23 @@ export async function listRuns(db: SqlDb, filter: { routeId?: string; status?: R
 
 /**
  * The newest finished recording that never became a route (the app was ended on "Name Your Route"), sample
- * runs aside; null when there is none. One indexed row, so it is cheap to ask at every launch.
+ * runs and friends' ghosts (a ghost's home row has no route either) aside; null when there is none. One
+ * indexed row, so it is cheap to ask at every launch.
  */
 export async function getUnsavedRecordingId(db: SqlDb): Promise<string | null> {
   const row = await db.getFirstAsync<{ id: string }>(
     `SELECT id FROM runs WHERE status = 'completed' AND mode = 'record' AND route_id IS NULL AND is_sample = 0
+        AND source <> 'friend'
       ORDER BY started_at DESC LIMIT 1`,
   );
   return row?.id ?? null;
 }
 
-/** Copies a run (row, fixes, markers) under a new id and route. */
+/** Copies a run (row, fixes, markers) under a new id and route. A friend's ghost stays that friend's ghost. */
 export async function copyRun(db: SqlDb, runId: string, newRunId: string, routeId: string): Promise<void> {
   await db.runAsync(
     `INSERT INTO runs (${RUN_SELECT}) SELECT ?, ?, mode, status, source, started_at, ended_at, config_json, summary_json,
-       finish_sec, distance_m, is_sample, effort, note FROM runs WHERE id = ?`,
+       finish_sec, distance_m, is_sample, friend_id, ghost_id, effort, note FROM runs WHERE id = ?`,
     [newRunId, routeId, runId],
   );
   await db.runAsync(

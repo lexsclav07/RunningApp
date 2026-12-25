@@ -23,6 +23,8 @@ function run(id: string, day: number, oneKm: number, over: Partial<RunRecord> = 
     isSample: false,
     effort: null,
     note: null,
+    friendId: null,
+    ghostId: null,
     ...over,
   };
 }

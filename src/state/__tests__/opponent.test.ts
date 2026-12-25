@@ -23,6 +23,8 @@ function run(id: string, day: number, finishSec: number | null, over: Partial<Ru
     isSample: false,
     effort: null,
     note: null,
+    friendId: null,
+    ghostId: null,
     ...over,
   };
 }

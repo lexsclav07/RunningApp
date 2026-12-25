@@ -81,7 +81,7 @@ function race({ ghost = null, raced = null, series, finishSec = 1456, previousBe
   } satisfies RunSummary;
   return {
     id: 'run', routeId: 'loop', mode: 'route', status: 'completed', source: 'gps', startedAt: Date.UTC(2026, 11, 15), endedAt: null,
-    summary, finishSec: completed ? finishSec : null, distance: summary.distance, isSample: false, effort: null, note: null,
+    summary, finishSec: completed ? finishSec : null, distance: summary.distance, isSample: false, effort: null, note: null, friendId: null, ghostId: null,
     config: {
       mode: 'route', routeId: 'loop', referenceRunId: 'ref', targetFinishSec: ghost === null ? null : 1470, primary: ghost === null ? 'baseline' : 'ghost',
       checkpointInterval: null, source: 'gps', ...config,

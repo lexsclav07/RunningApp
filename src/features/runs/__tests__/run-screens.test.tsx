@@ -51,6 +51,8 @@ function runRecord(o: Partial<RunRecord> = {}): RunRecord {
     isSample: false,
     effort: null,
     note: null,
+    friendId: null,
+    ghostId: null,
     summary: { route: { completed: true } },
     ...o,
   } as RunRecord;
