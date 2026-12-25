@@ -6,8 +6,10 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { AppState, Appearance, View, useColorScheme } from 'react-native';
 
+import { sweepGhostInbox } from '@/services/ghost-file';
 import { runController } from '@/state/controller-instance';
 import { DataProvider, useDb, useSettings } from '@/state/data-store';
+import { queuedGhosts } from '@/state/incoming-ghost';
 import { launchScreen } from '@/state/launch';
 import { palettes } from '@/ui';
 
@@ -43,6 +45,9 @@ function RootStack() {
       (href) => href && router.push(href),
       () => undefined,
     );
+    // ghost files iOS left in Documents/Inbox (backed up to iCloud) that aren't waiting to open: the app
+    // was ended before reading them. A file opening this launch was queued before this first render.
+    sweepGhostInbox(queuedGhosts());
   }, [db]);
 
   // A run recovered without location access picks GPS up again once it's allowed (back from Settings).

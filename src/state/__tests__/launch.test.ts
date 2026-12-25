@@ -9,6 +9,7 @@ import { RunSession, buildRouteFromRecording, makeRoute, simulateRun, toEvents }
 import { appendEvents, completeRun, createActiveRun, createRouteFromRun, type PersistedRunConfig, type SqlDb } from '@/data';
 import { openNodeDb } from '@/data/testing/node-sqlite';
 
+import { queueIncomingGhost, takeIncomingGhost } from '../incoming-ghost';
 import { findUnsavedRecording, launchScreen } from '../launch';
 import { setStartRequest, takeStartRequest } from '../start-link';
 
@@ -60,6 +61,16 @@ describe('launchScreen', () => {
   it('opens nothing when every recording is a route', async () => {
     await recording('saved', 3, { routeName: 'River loop' });
     expect(await launchScreen(async () => false, db)).toBeNull();
+  });
+
+  // near the end: an incoming ghost is remembered for the rest of the app's life
+  it('a ghost that arrived skips the unsaved recording, so its summary doesn’t cover the import screen', async () => {
+    await recording('unsaved', 1);
+    queueIncomingGhost('file:///a/x.ghostpace');
+    takeIncomingGhost(); // the import screen has it already
+    expect(await launchScreen(async () => false, db)).toBeNull();
+    // a recovered run still comes first
+    expect(await launchScreen(async () => true, db)).toBe('/live');
   });
 
   // last: a start link is remembered for the rest of the app's life

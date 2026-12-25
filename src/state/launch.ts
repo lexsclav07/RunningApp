@@ -1,5 +1,6 @@
 import { getUnsavedRecordingId, type SqlDb } from '@/data';
 
+import { incomingGhostReceived } from './incoming-ghost';
 import { startRequestReceived } from './start-link';
 
 /**
@@ -13,11 +14,12 @@ export function findUnsavedRecording(db: SqlDb): Promise<string | null> {
 
 /**
  * The screen to open at launch: a run interrupted by a crash or iOS termination (`recover` restores it),
- * else a recording still waiting for its name, unless a start link is about to start a run.
+ * else a recording still waiting for its name, unless a start link is about to start a run or a ghost file
+ * is about to open (its summary would cover the import screen).
  */
 export async function launchScreen(recover: () => Promise<boolean>, db: SqlDb): Promise<'/live' | `/summary/${string}` | null> {
   if (await recover()) return '/live';
-  if (startRequestReceived()) return null;
+  if (startRequestReceived() || incomingGhostReceived()) return null;
   const runId = await findUnsavedRecording(db);
   return runId ? `/summary/${runId}` : null;
 }

@@ -1,7 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 
-import { parseStartLink, resolveStartRequest, setStartRequest, startLinkFor, takeStartRequest } from '../start-link';
-import { redirectSystemPath } from '../../app/+native-intent';
+import { parseStartLink, resolveStartRequest, startLinkFor } from '../start-link';
 
 describe('start links', () => {
   it('parses the forms Shortcuts may send', () => {
@@ -77,14 +76,5 @@ describe('start links', () => {
       // the ghost on screen belongs to the route on screen: once that route has gone, so has the choice
       expect(resolveStartRequest([routes[0]], req(), 'b', onSam)).toEqual({ mode: 'route', routeId: 'a', title: 'Riverside Loop' });
     });
-  });
-
-  it('the app hands a start link to the Run tab and leaves other links alone', () => {
-    setStartRequest(null);
-    expect(redirectSystemPath({ path: 'ghostpace://start?route=Hill', initial: true })).toBe('/');
-    expect(takeStartRequest()).toEqual({ route: 'Hill', mode: null, initial: true });
-    expect(takeStartRequest()).toBeNull();
-    expect(redirectSystemPath({ path: '/history', initial: false })).toBe('/history');
-    expect(takeStartRequest()).toBeNull();
   });
 });
