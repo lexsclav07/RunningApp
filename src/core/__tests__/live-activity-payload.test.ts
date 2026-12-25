@@ -110,3 +110,26 @@ describe('toLiveActivityPayload', () => {
     expect(p.pausedAtMs).toBe(p.startedAtMs);
   });
 });
+
+describe('toLiveActivityPayload against a friend', () => {
+  it('names the friend in capitals, by the first word, in at most 12 characters', () => {
+    const s = snap({ primary: 'baseline', ghostAdv: null, baselineAdv: 12 });
+    const p = toLiveActivityPayload(s, 'Anywhere vs Sam', 'Alexandra Montgomery-Smith');
+    expect(p.comparisonLabel).toBe('ALEXANDRA');
+    expect(p.routeName).toBe('Anywhere vs Sam');
+    expect(p.status).toBe('ahead');
+    expect(toLiveActivityPayload(s, 'Riverside', 'Sam').comparisonLabel).toBe('SAM');
+    const long = toLiveActivityPayload(s, 'Riverside', 'Bartholomew-Fitzgerald Jr').comparisonLabel;
+    expect('Bartholomew-Fitzgerald Jr').toHaveLength(25);
+    expect(long).toBe('BARTHOLOMEW…');
+    expect(Array.from(long).length).toBeLessThanOrEqual(12);
+  });
+
+  it('without a name it stays as it was', () => {
+    expect(toLiveActivityPayload(snap(), 'Riverside', null).comparisonLabel).toBe('GHOST');
+    expect(toLiveActivityPayload(snap(), 'Riverside', '').comparisonLabel).toBe('GHOST');
+    expect(toLiveActivityPayload(snap({ primary: 'baseline' }), 'Riverside').comparisonLabel).toBe('REFERENCE');
+    // a recording has nothing to compare with, named or not
+    expect(toLiveActivityPayload(snap({ mode: 'record', route: null }), 'New Route', 'Sam').comparisonLabel).toBe('');
+  });
+});

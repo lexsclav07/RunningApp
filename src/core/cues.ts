@@ -1,4 +1,6 @@
+import { ON_TARGET_BAND } from './comparison';
 import { spokenDelta } from './format';
+import { DEAD_HEAT_SEC } from './race';
 import { primaryReading } from './session';
 import type { LiveSnapshot } from './types';
 
@@ -28,6 +30,11 @@ export interface CueOptions {
   hills?: boolean;
   /** Announce crossing from behind to ahead (and back). */
   statusChanges?: boolean;
+  /**
+   * The friend whose ghost you race, named in status changes ("Now 12 seconds ahead of Sam.") and the
+   * finish ("You beat Sam by 12 seconds."). Checkpoint cues stay unnamed: they come often, and short wins.
+   */
+  opponentName?: string;
 }
 
 /** Minimum run time (s) between checkpoint cues. */
@@ -47,7 +54,9 @@ const AT_RISK_GAP_SEC = 120;
  * - hillAhead: once per climb, within 150 m of its start;
  * - offRoute / backOnRoute, gpsLost: once per transition (gpsLost only after GPS was seen);
  * - targetAtRisk: with statusChanges, at most once per 120 s; routeComplete: once, replacing the final checkpoint cue, and
- *   saying when the finish beats the route's previous best;
+ *   saying when the finish beats the route's previous best; against a friend it says who won, and in an
+ *   Anywhere race (distance mode) it is "Race over." with the friend's distance;
+ * - distance mode has no route and no climbs, so no off-route or hill cues;
  * - kilometre (recording a new route, which has no checkpoints): each whole kilometre with its split.
  */
 export class CueEngine {
@@ -56,6 +65,7 @@ export class CueEngine {
   private readonly checkpoints: boolean;
   private readonly hills: boolean;
   private readonly statusChanges: boolean;
+  private readonly opponent: string | null;
 
   private lastSplitIndex: number | null = null;
   private lastCheckpointCueSec: number | null = null;
@@ -78,6 +88,7 @@ export class CueEngine {
     this.checkpoints = opts.checkpoints ?? true;
     this.hills = opts.hills ?? true;
     this.statusChanges = opts.statusChanges ?? true;
+    this.opponent = opts.opponentName?.trim() || null;
   }
 
   evaluate(s: LiveSnapshot): Cue[] {
@@ -95,13 +106,16 @@ export class CueEngine {
       this.kilometre(s, cues);
       return cues;
     }
+    const anywhere = s.mode === 'distance';
     this.routeComplete(s, cues);
-    this.offRoute(r.match, cues);
+    if (!anywhere) this.offRoute(r.match, cues);
     const checkpointFired = this.checkpoint(s, cues);
     this.status(s, checkpointFired, cues);
     this.atRisk(s, cues);
-    this.climbDone(s, cues);
-    this.hill(s, cues);
+    if (!anywhere) {
+      this.climbDone(s, cues);
+      this.hill(s, cues);
+    }
     return cues;
   }
 
@@ -145,13 +159,17 @@ export class CueEngine {
     this.completeAnnounced = true;
     if (r.lastSplit) this.lastSplitIndex = r.lastSplit.index; // the final split is part of this cue
     const adv = primaryReading(s)?.reading?.advantage;
-    const delta = adv === undefined ? '' : ` ${sentence(spokenDelta(adv))}`;
+    const delta = adv === undefined ? '' : ` ${this.opponent ? verdict(adv, this.opponent) : sentence(spokenDelta(adv))}`;
     let best = '';
     if (r.previousBestSec !== null && r.finishedSec < r.previousBestSec) {
       const gain = Math.round(r.previousBestSec - r.finishedSec);
       best = gain > 0 ? ` New best on this route, ${spokenDuration(gain)} faster.` : ' New best on this route.';
     }
-    cues.push({ kind: 'routeComplete', text: `Route complete in ${spokenDuration(r.finishedSec)}.${delta}${best}`, haptic: 'success' });
+    const done =
+      s.mode === 'distance'
+        ? `Race over. ${spokenDistance(r.length)} in ${spokenDuration(r.finishedSec)}.`
+        : `Route complete in ${spokenDuration(r.finishedSec)}.`;
+    cues.push({ kind: 'routeComplete', text: `${done}${delta}${best}`, haptic: 'success' });
   }
 
   private offRoute(match: NonNullable<LiveSnapshot['route']>['match'], cues: Cue[]): void {
@@ -194,7 +212,14 @@ export class CueEngine {
     if (this.lastStatusCueSec !== null && s.runSec - this.lastStatusCueSec < this.cooldown) return;
     this.side = side;
     this.lastStatusCueSec = s.runSec;
-    cues.push({ kind: 'statusChange', text: `Now ${spokenDelta(adv)}.`, haptic: side > 0 ? 'success' : 'warning' });
+    cues.push({ kind: 'statusChange', text: `Now ${this.spokenAdvantage(adv)}.`, haptic: side > 0 ? 'success' : 'warning' });
+  }
+
+  /** "12 seconds ahead", or against a friend "12 seconds ahead of Sam", "8 seconds behind Sam", "on target with Sam". */
+  private spokenAdvantage(adv: number): string {
+    if (!this.opponent) return spokenDelta(adv);
+    const link = Math.abs(adv) < ON_TARGET_BAND ? ' with' : adv > 0 ? ' of' : '';
+    return `${spokenDelta(adv)}${link} ${this.opponent}`;
   }
 
   private atRisk(s: LiveSnapshot, cues: Cue[]): void {
@@ -247,6 +272,16 @@ function spokenDuration(sec: number): string {
   ];
   const words = parts.filter(([n]) => n > 0).map(([n, unit]) => `${n} ${unit}${n === 1 ? '' : 's'}`);
   return words.length > 0 ? words.join(' ') : '0 seconds';
+}
+
+/**
+ * Who won a race against a friend, by the race rule: a dead heat under DEAD_HEAT_SEC, otherwise the
+ * margin in whole seconds, at least 1. "You beat Sam by 12 seconds." / "Sam won by 6 seconds."
+ */
+function verdict(marginSec: number, name: string): string {
+  if (Math.abs(marginSec) < DEAD_HEAT_SEC) return `Dead heat with ${name}.`;
+  const by = spokenDuration(Math.max(1, Math.round(Math.abs(marginSec))));
+  return marginSec > 0 ? `You beat ${name} by ${by}.` : `${name} won by ${by}.`;
 }
 
 /** Capitalised, with a full stop. */

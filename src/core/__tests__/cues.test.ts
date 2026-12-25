@@ -43,8 +43,9 @@ function snap(
     previousBestSec?: number | null;
     lastKm?: LiveSnapshot['lastKm'];
     quality?: LiveSnapshot['gps']['quality'];
-    mode?: 'record' | 'route';
+    mode?: LiveSnapshot['mode'];
     primary?: Route['primary'];
+    length?: number;
   } = {},
 ): LiveSnapshot {
   const adv = o.adv === undefined ? 0 : o.adv;
@@ -52,8 +53,8 @@ function snap(
   const route: Route = {
     match: o.match ?? 'onRoute',
     progress: o.progress ?? 300,
-    length: 2000,
-    remaining: 2000 - (o.progress ?? 300),
+    length: o.length ?? 2000,
+    remaining: (o.length ?? 2000) - (o.progress ?? 300),
     offset: 3,
     finishedSec: o.finishedSec ?? null,
     previousBestSec: o.previousBestSec ?? null,
@@ -280,5 +281,67 @@ describe('CueEngine route and GPS events', () => {
     const r = new CueEngine();
     r.evaluate(snap({ mode: 'record' }));
     expect(kinds(r.evaluate(snap({ mode: 'record', quality: 'none' })))).toEqual(['gpsLost']);
+  });
+});
+
+describe('CueEngine against a friend', () => {
+  // a friend race has no target: the comparison on screen is the reference, Sam's run
+  const vsSam = (o: Parameters<typeof snap>[0] = {}) => snap({ primary: 'baseline', ...o });
+
+  it('status changes name the friend', () => {
+    const e = new CueEngine({ opponentName: 'Sam' });
+    expect(e.evaluate(vsSam({ runSec: 10, adv: -6 }))).toEqual([]); // first side, noted silently
+    expect(e.evaluate(vsSam({ runSec: 60, adv: 12 }))).toEqual([{ kind: 'statusChange', text: 'Now 12 seconds ahead of Sam.', haptic: 'success' }]);
+    expect(e.evaluate(vsSam({ runSec: 120, adv: -8 }))).toEqual([{ kind: 'statusChange', text: 'Now 8 seconds behind Sam.', haptic: 'warning' }]);
+  });
+
+  it('checkpoint cues stay unnamed', () => {
+    const e = new CueEngine({ opponentName: 'Sam' });
+    expect(e.evaluate(vsSam({ runSec: 300, lastSplit: split(3, 1000, -18) }))[0].text).toBe('1 kilometre. 18 seconds behind.');
+  });
+
+  it('the route finish says who won, by whole seconds, and a dead heat under half a second', () => {
+    const finish = (adv: number, o: Parameters<typeof snap>[0] = {}) =>
+      new CueEngine({ opponentName: 'Sam' }).evaluate(vsSam({ runSec: 1475, adv, finishedSec: 1470, progress: 2000, ...o }))[0].text;
+    expect(finish(12)).toBe('Route complete in 24 minutes 30 seconds. You beat Sam by 12 seconds.');
+    expect(finish(-6)).toBe('Route complete in 24 minutes 30 seconds. Sam won by 6 seconds.');
+    expect(finish(0.4)).toBe('Route complete in 24 minutes 30 seconds. Dead heat with Sam.');
+    expect(finish(-0.4)).toBe('Route complete in 24 minutes 30 seconds. Dead heat with Sam.');
+    expect(finish(0.6)).toBe('Route complete in 24 minutes 30 seconds. You beat Sam by 1 second.');
+    expect(finish(-65)).toBe('Route complete in 24 minutes 30 seconds. Sam won by 1 minute 5 seconds.');
+    // your best on the route is still yours
+    expect(finish(12, { previousBestSec: 1500 })).toBe(
+      'Route complete in 24 minutes 30 seconds. You beat Sam by 12 seconds. New best on this route, 30 seconds faster.',
+    );
+  });
+
+  it('the Anywhere finish gives Sam’s distance', () => {
+    const e = new CueEngine({ opponentName: 'Sam' });
+    const done = vsSam({ mode: 'distance', runSec: 1480, adv: 12, finishedSec: 1470, length: 5140, progress: 5140 });
+    expect(e.evaluate(done)).toEqual([
+      { kind: 'routeComplete', text: 'Race over. 5.14 kilometres in 24 minutes 30 seconds. You beat Sam by 12 seconds.', haptic: 'success' },
+    ]);
+    expect(e.evaluate(done)).toEqual([]);
+    expect(new CueEngine({ opponentName: 'Sam' }).evaluate({ ...done, phase: 'finished' })[0].text).toBe(
+      'Race over. 5.14 kilometres in 24 minutes 30 seconds. You beat Sam by 12 seconds.',
+    );
+  });
+
+  it('no off-route or hill cues in an Anywhere race', () => {
+    const e = new CueEngine({ opponentName: 'Sam' });
+    expect(e.evaluate(vsSam({ mode: 'distance', match: 'offRoute', climb: { distanceTo: 100, climb: CLIMB } }))).toEqual([]);
+    expect(e.evaluate(vsSam({ mode: 'distance', match: 'onRoute', climb: { distanceTo: 50, climb: CLIMB } }))).toEqual([]);
+    // the same snapshots in route mode do have them
+    const r = new CueEngine({ opponentName: 'Sam' });
+    expect(kinds(r.evaluate(vsSam({ match: 'offRoute', climb: { distanceTo: 100, climb: CLIMB } })))).toEqual(['offRoute', 'hillAhead']);
+  });
+
+  it('without a name, the words are as they were', () => {
+    const e = new CueEngine({ opponentName: '  ' });
+    e.evaluate(vsSam({ runSec: 10, adv: -6 }));
+    expect(e.evaluate(vsSam({ runSec: 60, adv: 12 }))[0].text).toBe('Now 12 seconds ahead.');
+    expect(new CueEngine().evaluate(vsSam({ runSec: 1475, adv: 12, finishedSec: 1470 }))[0].text).toBe(
+      'Route complete in 24 minutes 30 seconds. 12 seconds ahead.',
+    );
   });
 });
