@@ -16,6 +16,7 @@ import {
   possessive,
   type GhostFile,
   type RunSummary,
+  type SessionEvent,
   type TimeProfile,
 } from '@/core';
 
@@ -73,6 +74,29 @@ export class GhostInUseError extends Error {
 }
 
 const FINISH_FIRST = 'Finish your run first.';
+/** A file with the id of a ghost already here but another run: altered, so it is treated as damaged. */
+export const GHOST_MISMATCH = 'This ghost is damaged and can’t be opened.';
+
+/**
+ * Whether `events` are exactly those stored for the friend row `runId`. A ghost id (the sender's run id)
+ * names one run, so a file that reuses the id of a ghost already here for another run (someone else who
+ * has the file, sending their own run under it) must not add to that ghost, or it would race under the
+ * first sender's name.
+ */
+export async function isGhostRun(db: SqlDb, runId: string, events: readonly SessionEvent[]): Promise<boolean> {
+  const stored = await getRunEvents(db, runId);
+  if (stored.length !== events.length) return false;
+  return stored.every((a, i) => {
+    const b = events[i];
+    if (a.type === 'fix' || b.type === 'fix') {
+      if (a.type !== 'fix' || b.type !== 'fix') return false;
+      const f = a.fix;
+      const g = b.fix;
+      return f.t === g.t && f.lat === g.lat && f.lon === g.lon && f.hAcc === g.hAcc && f.alt === g.alt && f.vAcc === g.vAcc && f.speed === g.speed && f.course === g.course;
+    }
+    return a.type === b.type && a.t === b.t;
+  });
+}
 
 /** A friend row of `ghost`, on `routeId` (null = the home row). */
 function ghostRow(
@@ -126,6 +150,7 @@ async function rowsOf(db: SqlDb, ghostId: string): Promise<{ id: string; route_i
  * Route" a placement on a new route made from the file's checked route (its baseline and reference).
  * Adding a ghost already here adds only what's missing: a placement on a route it isn't on yet. A route
  * already made from it is used again. Transactions run one at a time, so a second import can't race this.
+ * A different run under the id of a ghost already here adds nothing (isGhostRun): GHOST_MISMATCH.
  */
 export async function addGhost(db: SqlDb, a: GhostAddition, now = Date.now()): Promise<{ ghostId: string; newRouteId: string | null }> {
   const { ghost } = a;
@@ -136,6 +161,7 @@ export async function addGhost(db: SqlDb, a: GhostAddition, now = Date.now()): P
   let newRouteId: string | null = null;
   await db.withTransactionAsync(async () => {
     const rows = await rowsOf(db, ghostId);
+    if (rows.length > 0 && !(await isGhostRun(db, rows[0].id, events))) throw new Error(GHOST_MISMATCH);
     const known = rows.find((r) => r.friend_id !== null)?.friend_id;
     const friendId = known ?? (await friendForSender(db, ghost.sender, now)).id;
     if (!rows.some((r) => r.route_id === null)) {

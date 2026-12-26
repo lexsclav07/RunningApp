@@ -278,6 +278,19 @@ describe('commitImport', () => {
     expect(await listGhosts(db)).toHaveLength(1);
   });
 
+  it('a different run sent under the id of a ghost already here is damaged; the same run under a new name is that ghost', async () => {
+    await commitImport(db, ready(await planImport(db, samFile(LOOP))), { kind: 'add' });
+    await yourRoute(LOOP, 'riverside');
+    const before = await counts();
+    // Alex, who has Sam's file too, sends his own faster run under Sam's ghost id
+    const forged = samFile(LOOP, { sender: 'Alex', seed: 31, speed: 4.2 });
+    expect(await planImport(db, forged)).toEqual({ kind: 'error', error: 'damaged' });
+    // Sam sends the same run again after changing his name: it is the ghost already here
+    const renamed = ready(await planImport(db, samFile(LOOP, { sender: 'Samuel' })));
+    expect(renamed.existing).toMatchObject({ ghostId: 'sam-run-1', friendName: 'Sam' });
+    expect(await counts()).toEqual(before);
+  });
+
   it('a route you recorded since gets a placement when you race it from the ghost again', async () => {
     const text = samFile(LOOP);
     await commitImport(db, ready(await planImport(db, text)), { kind: 'add' });

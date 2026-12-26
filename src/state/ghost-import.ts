@@ -19,6 +19,7 @@ import {
   getRoute,
   getRun,
   isFriendRun,
+  isGhostRun,
   listRoutes,
   type GhostAddition,
   type GhostItem,
@@ -101,7 +102,8 @@ export async function matchGhostToRoutes(
 
 /**
  * What a ghost file offers here, without writing anything: an error, "your own run", or the routes it
- * fits, their route to add, the Anywhere race and whether it is already here. `onProgress` is awaited
+ * fits, their route to add, the Anywhere race and whether it is already here. A file with the id of a
+ * ghost already here but another run is damaged. `onProgress` is awaited
  * between routes (matchGhostToRoutes). `onParsed` gets the checked file before your routes are checked,
  * so the screen can show whose ghost it is while it waits; never for your own run. `now` is what the
  * file's times are checked against (parseGhostFile).
@@ -119,8 +121,10 @@ export async function planImport(
   // Ghost Pace is in the sender's own share sheet, as it owns the type
   const mine = await getRun(db, ghost.run.id);
   if (mine && !isFriendRun(mine)) return { kind: 'own', runId: mine.id };
-  onParsed?.(parsed);
   const existing = await getGhost(db, ghost.run.id);
+  // the same ghost id with another run: an altered copy, which must not race under the first sender's name
+  if (existing && !(await isGhostRun(db, existing.homeRunId, ghost.run.events))) return { kind: 'error', error: 'damaged' };
+  onParsed?.(parsed);
   const fits = await matchGhostToRoutes(db, ghost, onProgress, parsed.recording.distance);
   const canAddRoute = fits.length === 0 && ghost.route !== null && parsed.ownFit !== null;
   const reference = anywhereReference({ summary: parsed.ownFit?.summary ?? parsed.recording, events: ghost.run.events, autoPause: ghost.run.autoPause });

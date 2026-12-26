@@ -171,6 +171,17 @@ describe('adding a ghost', () => {
     expect((await getGhost(db, 'sam-run-1'))?.addedAt).toBe(NOW);
   });
 
+  it('a different run under the id of a ghost already here adds nothing to it', async () => {
+    await addGhost(db, additionFor(sam, []), NOW);
+    const before = await counts();
+    // Alex, who has Sam's file too, sends his own run under Sam's ghost id: it would race as Sam's
+    const alex = parsedGhost(ghostText({ shape: SHAPE, startMs: T0 + 3 * DAY, seed: 41, speed: 4.4, sender: 'Alex' }), NOW);
+    expect(alex.ghost.run.id).toBe(sam.ghost.run.id);
+    await expect(addGhost(db, additionFor(alex, [mine]), NOW + DAY)).rejects.toThrow('This ghost is damaged and can’t be opened.');
+    expect(await counts()).toEqual(before);
+    expect((await getGhost(db, 'sam-run-1'))?.placements).toEqual([]);
+  });
+
   it('a later race button adds one placement', async () => {
     await addGhost(db, additionFor(sam, []), NOW);
     expect((await getGhost(db, 'sam-run-1'))?.placements).toEqual([]);
