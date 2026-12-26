@@ -68,19 +68,21 @@ const TIME_NOTE_SEC = 2;
  * start within 150 m of the run's first active fix and are at most 1.25 × its distance, at most the 20
  * with the nearest start. `onProgress` is awaited before each route is measured, so a spinner can turn.
  * `distance` is the run's whole distance as its runner saw it (the parser's recording has it already).
+ * Routes in `exclude` (the ghost page: those it is already on) are left out.
  */
 export async function matchGhostToRoutes(
   db: SqlDb,
   ghost: GhostFile,
   onProgress?: () => Promise<void>,
   distance: number = RunSession.replay({ mode: 'record', autoPause: ghost.run.autoPause }, ghost.run.events).summary().distance,
+  exclude: ReadonlySet<string> = new Set(),
 ): Promise<ImportFit[]> {
   const events = ghost.run.events;
   const first = activeFixes(events)[0];
   if (!first) return [];
   const candidates: { route: RouteRecord; start: number }[] = [];
   for (const item of await listRoutes(db)) {
-    if (item.isSample || !(item.length <= MATCH_LENGTH_SHARE * distance)) continue;
+    if (item.isSample || exclude.has(item.id) || !(item.length <= MATCH_LENGTH_SHARE * distance)) continue;
     const route = await getRoute(db, item.id);
     const p = route?.geometry.points[0];
     if (!route || !p) continue;
@@ -100,15 +102,22 @@ export async function matchGhostToRoutes(
 /**
  * What a ghost file offers here, without writing anything: an error, "your own run", or the routes it
  * fits, their route to add, the Anywhere race and whether it is already here. `onProgress` is awaited
- * between routes (matchGhostToRoutes).
+ * between routes (matchGhostToRoutes). `onParsed` gets the checked file before your routes are checked,
+ * so the screen can show whose ghost it is while it waits; never for your own run.
  */
-export async function planImport(db: SqlDb, text: string, onProgress?: () => Promise<void>): Promise<ImportPlan> {
+export async function planImport(
+  db: SqlDb,
+  text: string,
+  onProgress?: () => Promise<void>,
+  onParsed?: (parsed: Extract<ParsedGhost, { ok: true }>) => void,
+): Promise<ImportPlan> {
   const parsed = parseGhostFile(text);
   if (!parsed.ok) return { kind: 'error', error: parsed.error };
   const { ghost } = parsed;
   // Ghost Pace is in the sender's own share sheet, as it owns the type
   const mine = await getRun(db, ghost.run.id);
   if (mine && !isFriendRun(mine)) return { kind: 'own', runId: mine.id };
+  onParsed?.(parsed);
   const existing = await getGhost(db, ghost.run.id);
   const fits = await matchGhostToRoutes(db, ghost, onProgress, parsed.recording.distance);
   const canAddRoute = fits.length === 0 && ghost.route !== null && parsed.ownFit !== null;

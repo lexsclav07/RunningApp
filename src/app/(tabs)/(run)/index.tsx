@@ -1,4 +1,4 @@
-import { router } from 'expo-router';
+import { router, useIsFocused } from 'expo-router';
 import { useEffect, useEffectEvent, useState } from 'react';
 import { Alert, StyleSheet, View } from 'react-native';
 
@@ -10,6 +10,7 @@ import { alwaysAskedIn, ensureRunPermissions } from '@/features/run/permissions'
 import { useWarmup } from '@/features/run/use-warmup';
 import { runController } from '@/state/controller-instance';
 import { useGhosts, useMutation, useRoute, useRoutes, useRunRecord, useRuns, useSettings } from '@/state/data-store';
+import { queuedGhosts, useIncomingGhosts } from '@/state/incoming-ghost';
 import { opponentRunId, type Opponent } from '@/state/opponent';
 import { setPendingStart } from '@/state/pending-start';
 import type { StartRunOptions } from '@/state/run-controller';
@@ -35,6 +36,13 @@ const GPS_TEXT: Record<GpsQuality, string> = { good: 'GPS ready', fair: 'GPS fai
 
 /** "3 Dec": a ghost's day, as on the race card. */
 const day = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
+
+/**
+ * How long a ghost file waits (ms) before the Run tab opens it. A file opened from Mail or AirDrop opens the
+ * import screen itself, which takes it off the queue within a frame or two; this is for the files that
+ * waited, during a run or behind the summary.
+ */
+const INCOMING_DELAY_MS = 400;
 
 /** Race Against's value: one of your runs, or none of them while a friend's ghost is raced. */
 type RaceChoice = Opponent | 'friend';
@@ -159,6 +167,18 @@ export default function RunSetup() {
       setStarting(false);
     }
   }
+
+  // a ghost file that arrived during a run waited (the run screen stays): it opens once you're back here
+  const incoming = useIncomingGhosts().length;
+  const focused = useIsFocused();
+  const idle = run.status === 'idle';
+  useEffect(() => {
+    if (!focused || !idle || incoming === 0) return;
+    const wait = setTimeout(() => {
+      if (queuedGhosts().length > 0) router.push('/import-ghost');
+    }, INCOMING_DELAY_MS);
+    return () => clearTimeout(wait);
+  }, [focused, idle, incoming]);
 
   // a start link (Shortcuts, Action button): start that run once routes and settings are loaded
   const request = useStartRequest();

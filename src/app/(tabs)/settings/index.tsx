@@ -1,16 +1,18 @@
 import Constants from 'expo-constants';
 import * as Linking from 'expo-linking';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 import { Alert, StyleSheet, Switch, View } from 'react-native';
 
-import type { PrimaryComparison } from '@/core';
+import { SENDER_MAX, cleanName, type PrimaryComparison } from '@/core';
 import { importBackup, type Backup, type Settings } from '@/data';
 import { hasSampleData, removeSampleData, seedSampleData } from '@/dev/sample-data';
 import { pickBackup } from '@/services/backup-file';
 import { shareBackup } from '@/services/export';
+import { pickGhostFile } from '@/services/ghost-file';
 import { getPermissionState, openAppSettings, type PermissionLevel } from '@/services/location';
 import { useDb, useMutation, useQuery, useSettings } from '@/state/data-store';
+import { queueIncomingGhost } from '@/state/incoming-ghost';
 import { ListRow, ListSection, Screen, SegmentedControl, space, useTheme } from '@/ui';
 import { PRIVACY_URL, SUPPORT_URL } from '@/ui/links';
 
@@ -95,6 +97,29 @@ export default function SettingsScreen() {
         },
       ],
     );
+  };
+
+  const editName = () =>
+    Alert.prompt(
+      'Your Name',
+      'Friends see this name on the ghosts you send.',
+      (text) => void save({ senderName: cleanName(text, SENDER_MAX) || null }),
+      'plain-text',
+      settings.senderName ?? '',
+    );
+
+  // the file picked goes through the same queue as one opened from Mail or AirDrop
+  const importGhost = async () => {
+    let uri: string | null;
+    try {
+      uri = await pickGhostFile();
+    } catch (e) {
+      Alert.alert('Can’t Open This Ghost', e instanceof Error ? e.message : String(e));
+      return;
+    }
+    if (uri === null) return;
+    queueIncomingGhost(uri);
+    router.push('/import-ghost');
   };
 
   return (
@@ -186,9 +211,14 @@ export default function SettingsScreen() {
 
       <ListSection
         header="Location"
-        footer="Choose Always so runs keep recording with your iPhone locked. Location is used during runs, and to check GPS while the Run tab is open. It never leaves this device."
+        footer="Choose Always so runs keep recording with your iPhone locked. Location is used during runs, and to check GPS while the Run tab is open. Your runs leave this iPhone only in files you send: ghosts, GPX files and backups."
       >
         <ListRow title="Location Access" value={location} onPress={() => void openAppSettings()} />
+      </ListSection>
+
+      <ListSection header="Friends" footer="Your name goes with every ghost you send. To send one, open any of your runs and tap Send Ghost.">
+        <ListRow title="Your Name" value={settings.senderName ?? 'Not Set'} onPress={editName} />
+        <ListRow icon="square.and.arrow.down" title="Import Ghost…" onPress={() => void importGhost()} chevron={false} accent />
       </ListSection>
 
       <ListSection

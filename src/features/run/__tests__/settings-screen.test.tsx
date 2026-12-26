@@ -1,13 +1,19 @@
-import { describe, expect, it, jest } from '@jest/globals';
-import { fireEvent, render, screen } from '@testing-library/react-native';
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react-native';
 import * as Linking from 'expo-linking';
+import { router } from 'expo-router';
+import { Alert } from 'react-native';
 
 import SettingsScreen from '@/app/(tabs)/settings/index';
-import { DEFAULT_SETTINGS } from '@/data';
+import { DEFAULT_SETTINGS, type Settings } from '@/data';
+import { pickGhostFile } from '@/services/ghost-file';
+import { queuedGhosts, takeIncomingGhost } from '@/state/incoming-ghost';
 import { PRIVACY_URL, SUPPORT_URL } from '@/ui/links';
 
+const mockSettings: { current: Settings } = { current: jest.requireActual<typeof import('@/data')>('@/data').DEFAULT_SETTINGS };
+const mockSave = jest.fn(async (_patch: Partial<Settings>) => undefined);
 jest.mock('@/state/data-store', () => ({
-  useSettings: () => [jest.requireActual<typeof import('@/data')>('@/data').DEFAULT_SETTINGS, jest.fn()],
+  useSettings: () => [mockSettings.current, mockSave],
   useDb: () => ({}),
   useMutation: () => jest.fn(),
   useQuery: () => ({ data: false }),
@@ -16,8 +22,15 @@ jest.mock('@/dev/sample-data', () => ({ hasSampleData: jest.fn(), removeSampleDa
 jest.mock('@/services/backup-file', () => ({ pickBackup: jest.fn() }));
 jest.mock('@/services/export', () => ({ shareBackup: jest.fn() }));
 jest.mock('@/services/location', () => ({ getPermissionState: jest.fn(async () => ({ foreground: 'granted', background: 'granted' })), openAppSettings: jest.fn() }));
-jest.mock('expo-router', () => ({ useFocusEffect: jest.fn() }));
+jest.mock('@/services/ghost-file', () => ({ pickGhostFile: jest.fn(async () => null) }));
+jest.mock('expo-router', () => ({ useFocusEffect: jest.fn(), router: { push: jest.fn() } }));
 jest.mock('expo-linking', () => ({ openURL: jest.fn(async () => true) }));
+
+beforeEach(() => {
+  jest.clearAllMocks();
+  mockSettings.current = DEFAULT_SETTINGS;
+  while (takeIncomingGhost() !== null);
+});
 
 describe('Settings: what it says', () => {
   it('Announce: what each switch covers, and what is always given', async () => {
@@ -47,9 +60,10 @@ describe('Settings: what it says', () => {
     await render(<SettingsScreen />);
     expect(
       screen.getByText(
-        'Choose Always so runs keep recording with your iPhone locked. Location is used during runs, and to check GPS while the Run tab is open. It never leaves this device.',
+        'Choose Always so runs keep recording with your iPhone locked. Location is used during runs, and to check GPS while the Run tab is open. Your runs leave this iPhone only in files you send: ghosts, GPX files and backups.',
       ),
     ).toBeTruthy();
+    expect(screen.queryByText(/It never leaves this device/)).toBeNull();
   });
 
   it('Data: a backup keeps your friends’ ghosts too', async () => {
@@ -69,5 +83,53 @@ describe('Settings: what it says', () => {
     expect(Linking.openURL).toHaveBeenLastCalledWith(SUPPORT_URL);
     expect(PRIVACY_URL).toBe('https://lexsclav07.github.io/RunningApp/privacy/');
     expect(SUPPORT_URL).toBe('https://lexsclav07.github.io/RunningApp/');
+  });
+});
+
+describe('Settings: Friends', () => {
+  it('sits between Location and Data, with your name, Import Ghost… and what they are for', async () => {
+    await render(<SettingsScreen />);
+    const headers = screen.getAllByRole('header').map((h) => h.props.children);
+    expect(headers.slice(headers.indexOf('LOCATION'), headers.indexOf('DATA') + 1)).toEqual(['LOCATION', 'FRIENDS', 'DATA']);
+    expect(screen.getByRole('button', { name: 'Your Name, Not Set' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Import Ghost…' })).toBeTruthy();
+    expect(screen.getByText('Your name goes with every ghost you send. To send one, open any of your runs and tap Send Ghost.')).toBeTruthy();
+  });
+
+  it('Your Name is asked with what friends see, cleaned, and saved', async () => {
+    mockSettings.current = { ...DEFAULT_SETTINGS, senderName: 'Lex' };
+    const prompt = jest.spyOn(Alert, 'prompt').mockImplementation((_t, _m, callback) => {
+      if (typeof callback === 'function') callback('  Alexandra \u200b ');
+    });
+    await render(<SettingsScreen />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Your Name, Lex' }));
+    expect(prompt).toHaveBeenCalledWith('Your Name', 'Friends see this name on the ghosts you send.', expect.any(Function), 'plain-text', 'Lex');
+    expect(mockSave).toHaveBeenCalledWith({ senderName: 'Alexandra' });
+  });
+
+  it('an empty name is no name', async () => {
+    mockSettings.current = { ...DEFAULT_SETTINGS, senderName: 'Lex' };
+    jest.spyOn(Alert, 'prompt').mockImplementation((_t, _m, callback) => {
+      if (typeof callback === 'function') callback('   ');
+    });
+    await render(<SettingsScreen />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Your Name, Lex' }));
+    expect(mockSave).toHaveBeenCalledWith({ senderName: null });
+  });
+
+  it('Import Ghost… queues the file picked and opens the import screen', async () => {
+    jest.mocked(pickGhostFile).mockResolvedValueOnce('file:///var/mobile/Library/Caches/DocumentPicker/sam.ghostpace');
+    await render(<SettingsScreen />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Import Ghost…' }));
+    await waitFor(() => expect(router.push).toHaveBeenCalledWith('/import-ghost'));
+    expect(queuedGhosts()).toEqual(['file:///var/mobile/Library/Caches/DocumentPicker/sam.ghostpace']);
+  });
+
+  it('Import Ghost… cancelled does nothing', async () => {
+    await render(<SettingsScreen />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Import Ghost…' }));
+    await waitFor(() => expect(pickGhostFile).toHaveBeenCalled());
+    expect(router.push).not.toHaveBeenCalled();
+    expect(queuedGhosts()).toEqual([]);
   });
 });

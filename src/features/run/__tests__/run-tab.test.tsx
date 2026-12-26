@@ -8,6 +8,7 @@ import { ensureRunPermissions } from '@/features/run/permissions';
 import { haversine, type RunSummary } from '@/core';
 import type { GhostItem, RouteListItem, RouteRecord, RunRecord } from '@/data';
 import { runController } from '@/state/controller-instance';
+import { queueIncomingGhost, takeIncomingGhost } from '@/state/incoming-ghost';
 import { getSelection, selectAnywhereGhost, selectRoute, selectRouteGhost, setOpponent, setRunMode } from '@/state/selection';
 
 let mockSettings: Record<string, unknown> = {};
@@ -27,7 +28,8 @@ jest.mock('@/state/data-store', () => ({
   useSettings: () => [mockSettings, mockSaveSettings],
   useMutation: () => jest.fn(),
 }));
-jest.mock('@/state/use-run', () => ({ useRun: () => ({ status: 'idle' }) }));
+const mockRun = { status: 'idle' as 'idle' | 'active', focused: true };
+jest.mock('@/state/use-run', () => ({ useRun: () => ({ status: mockRun.status }) }));
 jest.mock('@/state/controller-instance', () => ({ runController: { startRun: jest.fn(async () => undefined) } }));
 jest.mock('@/dev/sample-data', () => ({
   ...jest.requireActual<object>('@/dev/sample-data'),
@@ -36,7 +38,7 @@ jest.mock('@/dev/sample-data', () => ({
 const mockWarmup = { permission: 'granted', quality: 'good', accuracy: 4, refresh: jest.fn() };
 jest.mock('@/features/run/use-warmup', () => ({ useWarmup: () => mockWarmup }));
 jest.mock('@/features/run/permissions', () => ({ ...jest.requireActual<object>('@/features/run/permissions'), ensureRunPermissions: jest.fn(async () => false) }));
-jest.mock('expo-router', () => ({ router: { push: jest.fn() } }));
+jest.mock('expo-router', () => ({ router: { push: jest.fn() }, useIsFocused: () => mockRun.focused }));
 
 const run = (id: string, finishSec: number, startedAt: number, mode: RunRecord['mode'] = 'route') =>
   ({
@@ -81,6 +83,9 @@ beforeEach(() => {
   mockDb.runs = [run('ref', 1538, 1, 'record')];
   mockSettings = { countdownSec: 0 };
   mockWarmup.permission = 'granted';
+  mockRun.status = 'idle';
+  mockRun.focused = true;
+  while (takeIncomingGhost() !== null);
 });
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name });
@@ -388,5 +393,47 @@ describe('Run tab: friends’ ghosts', () => {
     await render(<RunSetup />);
     expect(screen.getByText('Riverside Loop')).toBeTruthy();
     expect(button('Start Run')).toBeEnabled();
+  });
+});
+
+describe('Run tab: a ghost that arrived', () => {
+  const FILE = 'file:///private/var/mobile/Containers/Data/Application/A1/Documents/Inbox/sam.ghostpace';
+  const pushedImport = () => jest.mocked(router.push).mock.calls.filter(([href]) => href === '/import-ghost').length;
+  const settle = () => act(() => new Promise((resolve) => setTimeout(resolve, 800)));
+
+  it('opens the import screen once the tab is shown and no run is going', async () => {
+    await render(<RunSetup />);
+    await act(async () => queueIncomingGhost(FILE));
+    await settle();
+    expect(pushedImport()).toBe(1);
+  });
+
+  it('waits while a run is going (the run screen stays), then opens it after', async () => {
+    mockRun.status = 'active';
+    queueIncomingGhost(FILE);
+    await render(<RunSetup />);
+    await settle();
+    expect(pushedImport()).toBe(0);
+    mockRun.status = 'idle';
+    await screen.rerender(<RunSetup />);
+    await settle();
+    expect(pushedImport()).toBe(1);
+  });
+
+  it('not while another screen is over the tab', async () => {
+    mockRun.focused = false;
+    queueIncomingGhost(FILE);
+    await render(<RunSetup />);
+    await settle();
+    expect(pushedImport()).toBe(0);
+  });
+
+  it('not when the import screen has already taken it (a file opened from Mail opens it itself)', async () => {
+    await render(<RunSetup />);
+    await act(async () => queueIncomingGhost(FILE));
+    // the import screen opened by the link takes the file before the tab's moment has passed
+    await act(async () => void takeIncomingGhost());
+    await settle();
+    expect(pushedImport()).toBe(0);
   });
 });

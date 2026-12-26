@@ -19,10 +19,12 @@ const ROOM_FOR_LINE = 345;
 
 const LETTER = { won: 'W', lost: 'L', tie: '–' } as const;
 
-/** "Beat your ghost by 0:14", "Ghost won by 0:05", "Dead heat". */
-export function resultText(r: RaceResult): string {
+/** "Beat your ghost by 0:14", "Ghost won by 0:05", "Dead heat"; against a friend "Beat Sam by 0:12", "Sam won by 0:06". */
+export function resultText(r: RaceResult, friend?: string | null): string {
   if (r.outcome === 'tie') return 'Dead heat';
-  return `${r.outcome === 'won' ? 'Beat your ghost' : 'Ghost won'} by ${formatMargin(r.marginSec)}`;
+  const won = friend ? `Beat ${friend}` : 'Beat your ghost';
+  const lost = friend ? `${friend} won` : 'Ghost won';
+  return `${r.outcome === 'won' ? won : lost} by ${formatMargin(r.marginSec)}`;
 }
 
 /** The mark's size at the current window and text size. Rows without a result keep `width` free, so their times line up. */
@@ -33,8 +35,8 @@ export function useRaceMarkSize(): { width: number; pill: number; line: boolean 
   return { width: line ? LINE.width + GAP + pill : pill, pill, line };
 }
 
-/** How a run ended against the ghost: the gap along the route, and W, L or –. Renders nothing without a result. */
-export function RaceMark({ run }: { run: RunRecord }) {
+/** How a run ended against the ghost (or `friend`'s): the gap along the route, and W, L or –. Renders nothing without a result. */
+export function RaceMark({ run, friend }: { run: RunRecord; friend?: string | null }) {
   const { colors } = useTheme();
   const size = useRaceMarkSize();
   const result = raceResult(run);
@@ -43,7 +45,7 @@ export function RaceMark({ run }: { run: RunRecord }) {
   const tie = result.outcome === 'tie';
   const background = tie ? colors.fillStrong : result.outcome === 'won' ? colors.aheadText : colors.behindText;
   return (
-    <View style={[styles.mark, { width: size.width }]} accessible accessibilityRole="image" accessibilityLabel={resultText(result)}>
+    <View style={[styles.mark, { width: size.width }]} accessible accessibilityRole="image" accessibilityLabel={resultText(result, friend)}>
       {size.line && series.length > 0 ? (
         <View testID="race-sparkline" style={styles.line}>
           <GapPlot
@@ -52,7 +54,7 @@ export function RaceMark({ run }: { run: RunRecord }) {
             scale={gapScale(gapTrail(series))}
             xMax={series[series.length - 1].d}
             height={LINE.height}
-            accessibilityLabel="Gap to your ghost along the route"
+            accessibilityLabel={`Gap to ${friend ?? 'your ghost'} along the route`}
           />
         </View>
       ) : null}

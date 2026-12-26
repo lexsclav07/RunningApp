@@ -7,7 +7,7 @@ An iPhone running app for racing your own ghost on routes you run regularly. You
 
 Afterwards you see who won and by how much, and History keeps your wins and losses on every route.
 
-Everything works offline and stays on the phone. There is no account, server or subscription.
+Everything works offline. Your runs stay on the phone unless you send one as a file. There is no account, server or subscription.
 
 ## Status
 

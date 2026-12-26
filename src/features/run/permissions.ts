@@ -42,7 +42,7 @@ export async function ensureRunPermissions(always?: AlwaysAsked): Promise<boolea
   if (state.foreground === 'undetermined') {
     const go = await ask(
       'Location for Your Runs',
-      'Ghost Pace uses GPS to measure where you are on your route and compare you with your ghost. Your location never leaves this iPhone.',
+      'Ghost Pace uses GPS to measure where you are on your route and compare you with your ghost. Your runs stay on this iPhone unless you send one.',
       'Continue',
     );
     if (!go) return false;

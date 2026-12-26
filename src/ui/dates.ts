@@ -1,9 +1,12 @@
 const day = new Intl.DateTimeFormat(undefined, { weekday: 'short', day: 'numeric', month: 'short' });
 const full = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
 const time = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+const short = new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' });
 
 /** "Mon 3 Nov" */
 export const formatDay = (ms: number) => day.format(ms);
+/** "3 Nov": a friend's ghost's day, where the year goes without saying. */
+export const formatShortDay = (ms: number) => short.format(ms);
 /** "3 Nov 2026" */
 export const formatDate = (ms: number) => full.format(ms);
 /** "Mon 3 Nov, 7:42 am" */

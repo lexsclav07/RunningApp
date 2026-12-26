@@ -69,6 +69,10 @@ function RootStack() {
         />
         <Stack.Screen name="select-route" options={{ presentation: 'modal', headerShown: true, title: 'Choose Route' }} />
         <Stack.Screen name="run/[runId]" options={{ presentation: 'modal' }} />
+        {/* modals, not form sheets: on the SE a sheet's detents cut off its buttons (spec §2, §4) */}
+        <Stack.Screen name="import-ghost" options={{ presentation: 'modal', headerShown: true }} />
+        <Stack.Screen name="send-ghost/[runId]" options={{ presentation: 'modal', headerShown: true }} />
+        <Stack.Screen name="ghost/[ghostId]" options={{ presentation: 'modal', headerShown: true }} />
       </Stack>
     </ThemeProvider>
   );

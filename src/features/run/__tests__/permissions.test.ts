@@ -63,6 +63,19 @@ describe('location permissions before a run', () => {
     expect(remember).not.toHaveBeenCalled();
   });
 
+  it('says your runs stay on this iPhone unless you send one', async () => {
+    mockPerm.foreground = 'undetermined';
+    const messages: string[] = [];
+    jest.spyOn(Alert, 'alert').mockImplementation((_title, message, buttons?: AlertButton[]) => {
+      messages.push(message ?? '');
+      buttons?.find((b) => b.text === 'Continue')?.onPress?.();
+    });
+    await ensureRunPermissions({ asked: true, remember: jest.fn(async () => undefined) });
+    expect(messages[0]).toBe(
+      'Ghost Pace uses GPS to measure where you are on your route and compare you with your ghost. Your runs stay on this iPhone unless you send one.',
+    );
+  });
+
   it('still asks for location itself first', async () => {
     mockPerm.foreground = 'undetermined';
     const titles = answerWith('Continue');

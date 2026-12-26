@@ -121,6 +121,28 @@ describe('planImport', () => {
     expect(plan.parsed.ghost.sender).toBe('Sam');
   });
 
+  it('says whose ghost it is before checking your routes, and can leave routes out', async () => {
+    const riverside = await yourRoute(LOOP, 'riverside', { name: 'Riverside Loop' });
+    const order: string[] = [];
+    const plan = ready(
+      await planImport(
+        db,
+        samFile(LOOP),
+        async () => void order.push('route'),
+        (parsed) => order.push(`parsed ${parsed.ghost.sender}`),
+      ),
+    );
+    expect(order).toEqual(['parsed Sam', 'route']);
+    // the ghost page checks only the routes it isn't on yet
+    expect(await matchGhostToRoutes(db, plan.parsed.ghost, undefined, undefined, new Set([riverside]))).toEqual([]);
+    expect((await matchGhostToRoutes(db, plan.parsed.ghost)).map((f) => f.routeId)).toEqual([riverside]);
+    // never for your own run
+    const parsedOwn: string[] = [];
+    // (the recording that made Riverside Loop, sent back to you)
+    expect(await planImport(db, samFile(LOOP, { id: 'riverside' }), undefined, (p) => parsedOwn.push(p.ghost.run.id))).toEqual({ kind: 'own', runId: 'riverside' });
+    expect(parsedOwn).toEqual([]);
+  });
+
   it('checks at most the 20 routes with the nearest start', async () => {
     const base = await yourRoute(makeRoute('outAndBack', { length: 600 }), 'base');
     const route = (await getRoute(db, base))!;

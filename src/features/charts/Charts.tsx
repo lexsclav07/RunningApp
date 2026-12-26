@@ -23,8 +23,10 @@ function thin<T>(xs: T[], n = 240): T[] {
   return out;
 }
 
-/** The route's outline, north up, with start (filled) and finish (ring) markers. */
-export function RouteShape({ points, height = 180 }: { points: RoutePoint[]; height?: number }) {
+const OUTLINE_LABEL = 'Route outline. Filled dot marks the start, ring marks the finish.';
+
+/** The route's outline (or a friend's track), north up, with start (filled) and finish (ring) markers. */
+export function RouteShape({ points, height = 180, accessibilityLabel = OUTLINE_LABEL }: { points: RoutePoint[]; height?: number; accessibilityLabel?: string }) {
   const { colors } = useTheme();
   const [width, onLayout] = useWidth();
   let body = null;
@@ -50,7 +52,7 @@ export function RouteShape({ points, height = 180 }: { points: RoutePoint[]; hei
     );
   }
   return (
-    <View onLayout={onLayout} style={{ height }} accessible accessibilityRole="image" accessibilityLabel="Route outline. Filled dot marks the start, ring marks the finish.">
+    <View onLayout={onLayout} style={{ height }} accessible accessibilityRole="image" accessibilityLabel={accessibilityLabel}>
       {body}
     </View>
   );
