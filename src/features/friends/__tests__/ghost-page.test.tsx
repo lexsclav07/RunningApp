@@ -49,6 +49,8 @@ const DAY = 86_400_000;
 const T0 = Math.floor((Date.now() - 30 * DAY) / DAY) * DAY + 7 * 3600_000;
 const LOOP = makeRoute('loop', { length: 2000 });
 const WAIT = { timeout: 10_000 };
+// a test can wait up to WAIT more than once, and a full parallel run is slower than one file alone
+jest.setTimeout(30_000);
 
 let dir: string;
 let db: SqlDb;
