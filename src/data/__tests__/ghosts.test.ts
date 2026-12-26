@@ -253,6 +253,8 @@ describe('listing ghosts', () => {
       startedAt: sam.ghost.run.startedAt,
       addedAt: NOW,
       distance: home.distance,
+      // his time on his own route, which the home row was measured on
+      timeSec: sam.ownFit!.finishSec,
       simulated: false,
       isSample: false,
       routeName: 'Canal Path',
@@ -281,6 +283,9 @@ describe('listing ghosts', () => {
     expect((await getGhost(db, 'short'))?.anywhere).toBeNull();
     const whole = computeDistanceProfile(long.ghost.run.events, { autoPause: false })!;
     expect((await getGhost(db, 'routeless'))).toMatchObject({ routeName: null, anywhere: { distance: whole.d.at(-1), finishSec: whole.t.at(-1) } });
+    // with no route, his time is the whole run's
+    const home = (await listRuns(db, { friends: 'only', routeId: null })).find((r) => r.ghostId === 'routeless')!;
+    expect((await getGhost(db, 'routeless'))?.timeSec).toBe(home.summary!.runSec);
     expect(await getAnywhereReference(db, 'routeless')).toEqual(whole);
     expect((await listGhosts(db)).map((g) => g.ghostId)).toEqual(['routeless', 'short']);
   });

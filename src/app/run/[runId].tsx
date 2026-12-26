@@ -1,7 +1,7 @@
-import { Stack, router, useLocalSearchParams } from 'expo-router';
+import { Redirect, Stack, router, useLocalSearchParams } from 'expo-router';
 import { Alert, StyleSheet, View } from 'react-native';
 
-import { deleteRun, replaceBaseline, setReferenceRun } from '@/data';
+import { deleteRun, isFriendRun, replaceBaseline, setReferenceRun } from '@/data';
 import { RunNotes } from '@/features/runs/RunNotes';
 import { RunReport } from '@/features/runs/RunReport';
 import { shareRunGpx } from '@/services/export';
@@ -17,6 +17,8 @@ export default function RunDetail() {
   const mutate = useMutation();
   const header = <Stack.Screen options={{ headerShown: true, title: run && route !== undefined ? (route?.name ?? formatDay(run.startedAt)) : 'Run', headerRight: () => <Button variant="plain" title="Done" onPress={() => router.back()} /> }} />;
   if (!run) return <Screen>{header}</Screen>;
+  // a friend's ghost isn't a run of yours: it has its own page
+  if (isFriendRun(run) && run.ghostId !== null) return <Redirect href={`/ghost/${run.ghostId}`} />;
 
   const completed = !!run.summary?.route?.completed;
   const isReference = route?.referenceRunId === run.id;
@@ -70,6 +72,8 @@ export default function RunDetail() {
         </ListSection>
       ) : null}
       <ListSection>
+        {/* sample runs are made up: they're never sent */}
+        {run.isSample ? null : <ListRow icon="paperplane" title="Send Ghost…" onPress={() => router.push(`/send-ghost/${run.id}`)} chevron={false} accent />}
         <ListRow
           icon="square.and.arrow.up"
           title="Export GPX"

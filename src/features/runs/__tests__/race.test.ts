@@ -3,7 +3,7 @@ import { describe, expect, it } from '@jest/globals';
 import type { RaceResult, RunSummary } from '@/core';
 import type { RunRecord } from '@/data';
 
-import { friendLastRaceText, ghostRecordFor, lastRace, lastRaceText, raceSeries, recordText, verdict } from '../race';
+import { friendLastRaceText, friendNameOf, friendRecordFor, friendVerdict, ghostRecordFor, lastRace, lastRaceText, raceSeries, recordText, verdict } from '../race';
 
 const SERIES = [
   { d: 0, advantage: 0 },
@@ -39,6 +39,12 @@ describe('race wording', () => {
     expect(lastRaceText(result(-5, 'lost'))).toBe('Last race: the ghost won by 0:05');
     expect(lastRaceText(result(0, 'tie'))).toBe('Last race: dead heat');
     expect(recordText({ won: 4, lost: 2 })).toBe('4–2');
+  });
+
+  it('names the friend in the verdict', () => {
+    expect(friendVerdict(result(12, 'won'), 'Sam')).toBe('You beat Sam by 0:12');
+    expect(friendVerdict(result(-6, 'lost'), 'Sam')).toBe('Sam won by 0:06');
+    expect(friendVerdict(result(0.3, 'tie'), 'Sam')).toBe('Dead heat with Sam');
   });
 
   it('names the friend in the last race against their ghost', () => {
@@ -98,5 +104,35 @@ describe('raceSeries', () => {
     expect(of({})).toEqual([]);
     expect(of(null)).toEqual([]);
     expect(raceSeries({ summary: null })).toEqual([]);
+  });
+});
+
+describe('races against a friend', () => {
+  const against = (r: RunRecord, friendId: string, o: { simulated?: boolean; name?: string } = {}): RunRecord =>
+    ({ ...r, config: { friend: { ghostId: `g-${friendId}`, friendId, name: o.name ?? 'Sam', finishSec: 1438, distance: 5140, simulated: o.simulated ?? false } } }) as RunRecord;
+
+  it('friendRecordFor: your races against that friend, on routes and anywhere; simulated ones show but don’t count', () => {
+    const runs = [
+      against(run('win', { margin: 5 }), 'sam'),
+      against(run('anywhere-win', { margin: 3 }), 'sam'),
+      against({ ...run('anywhere-loss', { margin: -2 }), mode: 'distance' } as RunRecord, 'sam'),
+      against(run('tie', { margin: 0.2 }), 'sam'),
+      against(run('simulated run', { margin: 9, source: 'simulated' }), 'sam'),
+      against(run('simulated ghost', { margin: 9 }), 'sam', { simulated: true }),
+      against(run('unfinished', { margin: 9, completed: false }), 'sam'),
+      against(run('alex', { margin: 9 }), 'alex'),
+      run('own ghost', { margin: 9 }),
+    ];
+    expect(friendRecordFor(runs, 'sam')).toEqual({ won: 2, lost: 1, tied: 1 });
+    expect(friendRecordFor(runs, 'alex')).toEqual({ won: 1, lost: 0, tied: 0 });
+    expect(friendRecordFor([against(run('only simulated', { margin: 1, source: 'simulated' }), 'sam')], 'sam')).toBeNull();
+    expect(friendRecordFor(runs, 'nobody')).toBeNull();
+  });
+
+  it('friendNameOf: the friend’s name now, else as it was at the start; null for your own ghost', () => {
+    const r = against(run('a'), 'sam', { name: 'Sam' });
+    expect(friendNameOf(r, new Map([['sam', 'Samuel']]))).toBe('Samuel');
+    expect(friendNameOf(r, new Map())).toBe('Sam');
+    expect(friendNameOf(run('own'), new Map([['sam', 'Samuel']]))).toBeNull();
   });
 });

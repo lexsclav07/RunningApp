@@ -37,6 +37,29 @@ export function ghostRecordFor(isSampleRoute: boolean, runs: readonly RunRecord[
   return tally.won + tally.lost + tally.tied > 0 ? tally : null;
 }
 
+/**
+ * Wins and losses against one friend's ghosts, on routes and anywhere. Only your real GPS runs against a
+ * real ghost count: a simulated run (sample runs included) or a simulated ghost shows its result but
+ * doesn't count. Null when no race counts.
+ */
+export function friendRecordFor(runs: readonly RunRecord[], friendId: string): { won: number; lost: number; tied: number } | null {
+  const counted = runs.filter((r) => {
+    const friend = r.config?.friend;
+    return !isFriendRun(r) && friend?.friendId === friendId && !friend.simulated && r.source === 'gps' && !r.isSample;
+  });
+  const tally = raceTally(counted.map(raceResult));
+  return tally.won + tally.lost + tally.tied > 0 ? tally : null;
+}
+
+/**
+ * The name of the friend a run raced: their name now (`names`, friend id to name), else the name captured
+ * when the race started, as when the friend has gone. Null for a race against your own ghost.
+ */
+export function friendNameOf(run: Pick<RunRecord, 'config'>, names: ReadonlyMap<string, string>): string | null {
+  const friend = run.config?.friend;
+  return friend ? (names.get(friend.friendId) ?? friend.name) : null;
+}
+
 /** "4–2": wins, then losses. */
 export function recordText(r: { won: number; lost: number }): string {
   return `${r.won}–${r.lost}`;
@@ -47,6 +70,13 @@ export function verdict(r: RaceResult): string {
   if (r.outcome === 'tie') return 'Dead heat';
   const by = formatMargin(r.marginSec);
   return r.outcome === 'won' ? `You beat your ghost by ${by}` : `Your ghost won by ${by}`;
+}
+
+/** "You beat Sam by 0:12", "Sam won by 0:06", "Dead heat with Sam". */
+export function friendVerdict(r: RaceResult, name: string): string {
+  if (r.outcome === 'tie') return `Dead heat with ${name}`;
+  const by = formatMargin(r.marginSec);
+  return r.outcome === 'won' ? `You beat ${name} by ${by}` : `${name} won by ${by}`;
 }
 
 /** "Last race: you beat Sam by 0:12", "Last race: Sam won by 0:06", "Last race: dead heat with Sam". */

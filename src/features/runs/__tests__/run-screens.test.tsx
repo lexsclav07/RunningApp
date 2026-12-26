@@ -1,19 +1,21 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
-import { router } from 'expo-router';
+import { Redirect, router } from 'expo-router';
+import type { ReactNode } from 'react';
 import { Alert } from 'react-native';
 
 import RunDetail from '@/app/run/[runId]';
 import Summary from '@/app/summary/[runId]';
-import type { RouteRecord, RunRecord } from '@/data';
+import type { FriendRecord, PersistedRunConfig, RouteRecord, RunRecord } from '@/data';
 import { createRouteFromRun, deleteRun, updateRunNotes } from '@/data';
 import { selectRoute, setRunMode } from '@/state/selection';
 
 import { RunNotes } from '../RunNotes';
 
-const mockDb: { run?: RunRecord; route?: RouteRecord } = {};
+const mockDb: { run?: RunRecord; route?: RouteRecord; friends: FriendRecord[] } = { friends: [] };
 const mockMutate = jest.fn((fn: (db: object) => Promise<unknown>) => fn({}));
 jest.mock('@/state/data-store', () => ({
+  useFriends: () => ({ data: mockDb.friends }),
   useRunRecord: () => ({ data: mockDb.run }),
   useRoute: () => ({ data: mockDb.route }),
   useMutation: () => mockMutate,
@@ -30,9 +32,11 @@ jest.mock('@/core', () => ({
   buildRouteFromRecording: () => ({ geometry: { length: 5000, points: [] }, climbs: [], summary: {} }),
 }));
 jest.mock('@/state/selection', () => ({ selectRoute: jest.fn(), setRunMode: jest.fn() }));
-jest.mock('@/features/runs/RunReport', () => ({ RunReport: () => null }));
+// what the screen puts under the race graph shows; the report itself is tested on its own
+jest.mock('@/features/runs/RunReport', () => ({ RunReport: ({ underGraph }: { underGraph?: ReactNode }) => underGraph ?? null }));
 jest.mock('@/services/export', () => ({ shareRunGpx: jest.fn() }));
 jest.mock('expo-router', () => ({
+  Redirect: jest.fn(() => null),
   Stack: { Screen: () => null },
   router: { back: jest.fn(), push: jest.fn(), dismissAll: jest.fn() },
   useLocalSearchParams: () => ({ runId: 'run' }),
@@ -54,14 +58,96 @@ function runRecord(o: Partial<RunRecord> = {}): RunRecord {
     friendId: null,
     ghostId: null,
     summary: { route: { completed: true } },
+    config: { mode: 'route', routeId: 'loop', referenceRunId: 'first', targetFinishSec: null, primary: 'baseline', checkpointInterval: null, source: 'gps' },
     ...o,
   } as RunRecord;
 }
+
+/** Your run against Sam's ghost on the loop. */
+const vsSam = (o: Partial<RunRecord> = {}): RunRecord => {
+  const r = runRecord(o);
+  const friend = { ghostId: 'g-sam', friendId: 'sam', name: 'Sam', finishSec: 1438, distance: 5000, simulated: false };
+  return { ...r, config: { ...r.config, referenceRunId: 'sam-loop', opponent: 'friend', friend } as PersistedRunConfig };
+};
+/** A friend's row: Sam's ghost on the loop. */
+const samsRow = () => runRecord({ id: 'sam-loop', mode: 'record', source: 'friend', friendId: 'sam', ghostId: 'g-sam' });
+const redirectedTo = () => jest.mocked(Redirect).mock.calls.map(([props]) => props.href);
 
 beforeEach(() => {
   jest.clearAllMocks();
   mockDb.run = runRecord();
   mockDb.route = { id: 'loop', name: 'Loop', baselineRunId: 'first', referenceRunId: 'first', isSample: false } as RouteRecord;
+  mockDb.friends = [];
+});
+
+describe('Summary: sending your ghost', () => {
+  it('after a race against a friend, offers to send him yours under the race graph', async () => {
+    mockDb.run = vsSam();
+    await render(<Summary />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Send Sam Your Ghost…' }));
+    expect(router.push).toHaveBeenCalledWith('/send-ghost/run');
+    expect(screen.queryByRole('button', { name: 'Send Ghost…' })).toBeNull();
+  });
+
+  it('names him as he is called now', async () => {
+    mockDb.run = vsSam();
+    mockDb.friends = [{ id: 'sam', name: 'Samuel', sentKey: 'sam', createdAt: 0 }];
+    await render(<Summary />);
+    expect(screen.getByRole('button', { name: 'Send Samuel Your Ghost…' })).toBeTruthy();
+  });
+
+  it('otherwise offers Send Ghost… at the end', async () => {
+    await render(<Summary />);
+    await fireEvent.press(screen.getByRole('button', { name: 'Send Ghost…' }));
+    expect(router.push).toHaveBeenCalledWith('/send-ghost/run');
+  });
+
+  it('never for a sample run', async () => {
+    mockDb.run = runRecord({ isSample: true, source: 'simulated' });
+    const { rerender } = await render(<Summary />);
+    expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
+    mockDb.run = vsSam({ isSample: true, source: 'simulated' });
+    await rerender(<Summary />);
+    expect(screen.queryByRole('button', { name: /^Send/ })).toBeNull();
+  });
+
+  it('says when your run took over from his ghost as the route’s reference', async () => {
+    mockDb.run = vsSam();
+    mockDb.route = { ...mockDb.route!, baselineRunId: 'sam-loop', referenceRunId: 'run' };
+    await render(<Summary />);
+    expect(screen.getByText('This run is now your ghost on Loop. Sam’s ghost stays under Friends’ Ghosts.')).toBeTruthy();
+    expect(screen.queryByRole('button', { name: 'Use as Reference' })).toBeNull();
+    // your own reference says nothing of the kind
+    mockDb.run = runRecord();
+    await render(<Summary />);
+    expect(screen.queryByText(/Friends’ Ghosts/)).toBeNull();
+  });
+
+  it('opens a friend’s row as his ghost', async () => {
+    mockDb.run = samsRow();
+    await render(<Summary />);
+    expect(redirectedTo()).toEqual(['/ghost/g-sam']);
+  });
+});
+
+describe('Run page: friends', () => {
+  it('opens a friend’s row as his ghost', async () => {
+    mockDb.run = samsRow();
+    await render(<RunDetail />);
+    expect(redirectedTo()).toEqual(['/ghost/g-sam']);
+    expect(screen.queryByRole('button', { name: 'Use as Reference' })).toBeNull();
+  });
+
+  it('offers Send Ghost… first, except for a sample run', async () => {
+    const { rerender } = await render(<RunDetail />);
+    const actions = screen.getAllByRole('button').map((b) => b.props.accessibilityLabel as string);
+    expect(actions.slice(actions.indexOf('Send Ghost…'))).toEqual(['Send Ghost…', 'Export GPX', 'Delete Run']);
+    await fireEvent.press(screen.getByRole('button', { name: 'Send Ghost…' }));
+    expect(router.push).toHaveBeenCalledWith('/send-ghost/run');
+    mockDb.run = runRecord({ isSample: true, source: 'simulated' });
+    await rerender(<RunDetail />);
+    expect(screen.queryByRole('button', { name: 'Send Ghost…' })).toBeNull();
+  });
 });
 
 describe('Summary: Name Your Route', () => {

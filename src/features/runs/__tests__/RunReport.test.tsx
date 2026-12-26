@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { fireEvent, render, screen } from '@testing-library/react-native';
-import { StyleSheet, processColor } from 'react-native';
+import { StyleSheet, Text, processColor } from 'react-native';
 
 import type { GapPoint, RunSummary, SplitResult } from '@/core';
-import type { PersistedRunConfig, RouteRecord, RunRecord } from '@/data';
+import type { FriendRecord, PersistedRunConfig, RouteRecord, RunRecord } from '@/data';
 import { palettes } from '@/ui/theme';
 
 import { RunReport } from '../RunReport';
@@ -11,7 +11,9 @@ import { RunReport } from '../RunReport';
 let mockStored: RunRecord[] = [];
 /** 'first' = nothing loaded yet, 'again' = refetching with the earlier data still there. */
 let mockLoading: 'first' | 'again' | null = null;
+let mockFriends: FriendRecord[] = [];
 jest.mock('@/state/data-store', () => ({
+  useFriends: () => ({ data: mockFriends, loading: false, error: null }),
   useRuns: () => ({ data: mockStored, loading: false, error: null }),
   useRunRecord: (id?: string) => ({
     data: mockLoading === 'first' ? undefined : (mockStored.find((r) => r.id === id) ?? null),
@@ -106,6 +108,7 @@ const layOut = (plot: ReturnType<typeof screen.getByLabelText>) =>
 beforeEach(() => {
   mockStored = [reference];
   mockLoading = null;
+  mockFriends = [];
 });
 
 describe('RunReport: the race result', () => {
@@ -366,5 +369,158 @@ describe('RunReport: Best Efforts', () => {
     // 4:26.6 would read 4:26 at 4:27 /km
     expect(screen.getByLabelText('1 km, Personal record, 4:26')).toBeTruthy();
     expect(screen.getByLabelText('5 km, 4:51 /km · Personal record, 24:16')).toBeTruthy();
+  });
+});
+
+/** Sam's run: 3 Dec, 7:02 am. */
+const SAM_AT = new Date(2026, 11, 3, 7, 2).getTime();
+type Friend = NonNullable<PersistedRunConfig['friend']>;
+const sam = (o: Partial<Friend> = {}): Friend => ({ ghostId: 'g-sam', friendId: 'sam', name: 'Sam', finishSec: 1438, distance: LENGTH, simulated: false, ...o });
+/** Sam's ghost on the loop (a placement row): his 23:58. */
+const samOnLoop = race({ finishSec: 1438, run: { id: 'sam-loop', mode: 'record', source: 'friend', startedAt: SAM_AT, friendId: 'sam', ghostId: 'g-sam' } });
+/** A race against Sam's ghost on the loop. */
+const vsSam = (o: Race = {}, friend: Partial<Friend> = {}) =>
+  race({ ...o, config: { referenceRunId: 'sam-loop', opponent: 'friend', friend: sam(friend), ...o.config } });
+
+/** His home row, raced anywhere. */
+const samHome = race({ finishSec: 1438, run: { id: 'sam-home', routeId: null, mode: 'record', source: 'friend', startedAt: SAM_AT, friendId: 'sam', ghostId: 'g-sam' } });
+/** An Anywhere race against Sam's 23:58 for 5.14 km: by default you got there in 24:16, and ran on to 5.21 km. */
+function anywhere(o: Race & { ranTo?: number } = {}): RunRecord {
+  const completed = o.completed ?? true;
+  const run = race({
+    ...o,
+    series: o.series ?? ghostSeries(o.raced ?? 0, completed ? 5140 : (o.ranTo ?? 4310)),
+    run: { routeId: null, mode: 'distance', ...o.run },
+    config: { mode: 'distance', routeId: null, referenceRunId: 'sam-home', opponent: 'friend', friend: sam({ distance: 5140 }), ...o.config },
+  });
+  run.summary!.distance = completed ? 5210 : (o.ranTo ?? 4310);
+  run.summary!.runSec = completed ? 1490 : 1202;
+  run.distance = run.summary!.distance;
+  return run;
+}
+const reportAnywhere = (run: RunRecord) => render(<RunReport run={run} route={null} />);
+const split = (index: number, splitDiff: number, cumulativeDiff: number): SplitResult => ({
+  index, d: (index + 1) * 500, targetElapsed: 0, targetSplit: 141, referenceElapsed: 0, actualElapsed: 0, actualSplit: 141 - splitDiff, splitDiff, cumulativeDiff,
+});
+
+describe('RunReport: against a friend’s ghost on a route', () => {
+  beforeEach(() => {
+    mockStored = [reference, samOnLoop];
+  });
+
+  it.each([
+    ['won', 12, 'You beat Sam by 0:12', aheadText],
+    ['lost', -6, 'Sam won by 0:06', behindText],
+    ['a dead heat', 0.3, 'Dead heat with Sam', label],
+  ])('names him in the verdict: %s', async (_, raced, text, color) => {
+    await report(vsSam({ raced }));
+    expect(colorOf(text)).toBe(color);
+    expect(screen.getByText('Sam’s 23:58 run · 3 Dec')).toBeTruthy();
+    expect(screen.getByLabelText(`${text}, Sam’s 23:58 run · 3 Dec`)).toBeTruthy();
+    expect(screen.queryByText(/your ghost/i)).toBeNull();
+  });
+
+  it('takes his name as it is now, or as it was when the race started', async () => {
+    mockFriends = [{ id: 'sam', name: 'Samuel', sentKey: 'sam', createdAt: 0 }];
+    await report(vsSam({ raced: 12 }));
+    expect(screen.getByText('You beat Samuel by 0:12')).toBeTruthy();
+    expect(screen.getByText('Samuel’s 23:58 run · 3 Dec')).toBeTruthy();
+  });
+
+  it('keeps his time, without the day, once his ghost is deleted', async () => {
+    mockStored = [];
+    await report(vsSam({ raced: 12 }));
+    expect(screen.getByText('Sam’s 23:58 run')).toBeTruthy();
+  });
+
+  it('says when his ghost was simulated', async () => {
+    await report(vsSam({ raced: 12 }, { simulated: true }));
+    expect(screen.getByText('Sam’s 23:58 run · Simulated · 3 Dec')).toBeTruthy();
+  });
+
+  it('draws the race against him', async () => {
+    await report(vsSam({ raced: 12 }));
+    expect(screen.getByLabelText('Ahead of Sam by 12 seconds. Furthest ahead 12 seconds, furthest behind 6 seconds.')).toBeTruthy();
+  });
+
+  it('compares only with your previous best, even when it was his time too', async () => {
+    await report(vsSam({ raced: 12, previousBestSec: 1480 }));
+    expect(screen.getByLabelText('Your Previous Best, 24:40, +00:24')).toBeTruthy();
+    expect(screen.queryByText(/Reference Run|Friend/)).toBeNull();
+    await report(vsSam({ raced: 12, previousBestSec: 1468 }));
+    expect(screen.getByLabelText('Your Previous Best, 24:28, +00:12')).toBeTruthy();
+  });
+
+  it('an unfinished race lists his ghost, as no verdict did', async () => {
+    await report(vsSam({ raced: -7, completed: false }));
+    expect(screen.getByLabelText('Sam’s Ghost, −00:07')).toBeTruthy();
+    expect(screen.queryByText(/beat|won|dead heat/i)).toBeNull();
+  });
+
+  it('heads the splits with his first name, and names him under them', async () => {
+    await report(vsSam({ raced: 12, splits: [split(0, 5, 5)] }));
+    expect(screen.getByText('SAM')).toBeTruthy();
+    expect(screen.queryByText('GHOST')).toBeNull();
+    expect(screen.getByLabelText('500 m: split 2:16, Sam 2:21, +00:05 overall')).toBeTruthy();
+    expect(screen.getByText('Your split, Sam’s split, and your overall time ahead (+) or behind (−) at each checkpoint.')).toBeTruthy();
+    mockFriends = [{ id: 'sam', name: 'Alexandra Smith', sentKey: 'sam', createdAt: 0 }];
+    await report(vsSam({ raced: 12, splits: [split(0, 5, 5)] }));
+    expect(screen.getByText('ALEXANDRA')).toBeTruthy();
+  });
+
+  it('has a place under the race graph for what the screen adds', async () => {
+    await render(<RunReport run={vsSam({ raced: 12 })} route={route} underGraph={<Text>Send Sam Your Ghost…</Text>} />);
+    expect(screen.getByText('Send Sam Your Ghost…')).toBeTruthy();
+  });
+});
+
+describe('RunReport: Anywhere', () => {
+  beforeEach(() => {
+    mockStored = [samHome];
+  });
+
+  it('times the race to his distance, and names him and it under the verdict', async () => {
+    await reportAnywhere(anywhere({ raced: 12 }));
+    expect(screen.getByText('You beat Sam by 0:12')).toBeTruthy();
+    expect(screen.getByText('Sam’s 23:58 for 5.14 km · 3 Dec')).toBeTruthy();
+    expect(screen.getByText('TIME FOR 5.14 KM')).toBeTruthy();
+    expect(screen.getByText('24:16')).toBeTruthy();
+    expect(screen.getByLabelText(/^Time for 5.14 km 24:16, /)).toBeTruthy();
+  });
+
+  it('draws the race by distance up to his, with no hills', async () => {
+    await reportAnywhere(anywhere({ raced: 12 }));
+    await layOut(screen.getByLabelText(/^Ahead of Sam by 12 seconds\./));
+    // the race ended at his 5.14 km, the plot's right edge
+    const [you] = screen.getByTestId('gap-you').queryAll((e) => e.type === 'RNSVGCircle');
+    expect(you.props.cx).toBeCloseTo(300);
+    expect(screen.getByText('5 km')).toBeTruthy();
+    expect(screen.queryByText('6 km')).toBeNull();
+    expect(screen.queryByTestId('gap-climb-0')).toBeNull();
+  });
+
+  it('shows your whole run, and no map', async () => {
+    await reportAnywhere(anywhere({ raced: 12 }));
+    expect(screen.getByLabelText('Distance, 5.21 km')).toBeTruthy();
+    expect(screen.queryByText('MAP')).toBeNull();
+    expect(screen.queryByText('Map tiles need an internet connection.')).toBeNull();
+  });
+
+  it('stopped short: how far you got, and how far behind or ahead of him you ended', async () => {
+    await reportAnywhere(anywhere({ raced: -41, completed: false }));
+    expect(screen.getByText('RACE NOT FINISHED')).toBeTruthy();
+    expect(screen.getByText('4.31 of 5.14 km')).toBeTruthy();
+    expect(screen.getByText('20:02')).toBeTruthy();
+    expect(screen.getByLabelText(/^Race not finished, run time 20:02, 4.31 of 5.14 km, /)).toBeTruthy();
+    expect(screen.queryByText(/beat|won|dead heat/i)).toBeNull();
+    expect(screen.getByLabelText('Sam’s Ghost, −00:41')).toBeTruthy();
+    expect(screen.getByText('Ahead (+) or behind (−) where this run ended.')).toBeTruthy();
+  });
+
+  it('splits against his', async () => {
+    await reportAnywhere(anywhere({ raced: 12, splits: [split(0, -3, -3)] }));
+    expect(screen.getByText('SAM')).toBeTruthy();
+    expect(screen.getByText('OVERALL')).toBeTruthy();
+    expect(screen.getByLabelText('500 m: split 2:24, Sam 2:21, −00:03 overall')).toBeTruthy();
   });
 });

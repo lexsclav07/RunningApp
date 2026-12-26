@@ -26,19 +26,21 @@ export function timesToTellApart(runs: readonly Pick<RunRecord, 'startedAt'>[]):
 }
 
 /**
- * What a run's row says under its date: `time` (see timesToTellApart), what the run is to its route, and
- * whether it was simulated or sample data. Only one line of about two facts fits beside the time and the
- * mark, so the effort shows where there's room; the run's own page has it all.
+ * What a run's row says under its date: `time` (see timesToTellApart), what the run is to its route, the
+ * friend it raced ("vs Sam"), and whether it was simulated or sample data. Only one line of about two facts
+ * fits beside the time and the mark, so the effort shows where there's room; the run's own page has it all.
  */
 export function runFacts(
   run: Pick<RunRecord, 'id' | 'isSample' | 'source' | 'effort'>,
   route: Pick<RouteRecord, 'name' | 'baselineRunId' | 'referenceRunId'>,
   time: string | null,
+  friend: string | null = null,
 ): string {
   const labels = [
     time,
     run.id === route.baselineRunId ? 'Baseline' : null,
     run.id === route.referenceRunId ? 'Reference' : null,
+    friend !== null ? `vs ${friend}` : null,
     run.isSample ? sampleTag({ name: route.name, isSample: true }) : run.source === 'simulated' ? 'Simulated' : null,
   ].filter(Boolean);
   return facts(...labels, labels.length < 2 ? effortShort(run.effort) : null);

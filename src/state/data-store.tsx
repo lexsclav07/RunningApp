@@ -4,10 +4,12 @@ import {
   getRoute,
   getRun,
   getSettings,
+  listFriends,
   listGhosts,
   listRoutes,
   listRuns,
   saveSettings,
+  type FriendRecord,
   type GhostItem,
   type RouteListItem,
   type RouteRecord,
@@ -73,6 +75,8 @@ export const useRuns = (routeId?: string) =>
   useQuery<RunRecord[]>(`runs:${routeId ?? '*'}`, (db) => listRuns(db, routeId ? { routeId, status: 'completed' } : { status: 'completed' }));
 export const useRunRecord = (id: string | undefined) =>
   useQuery<RunRecord | null>(`run:${id}`, (db) => (id ? getRun(db, id) : Promise.resolve(null)));
+/** Your friends, by name (listFriends). */
+export const useFriends = () => useQuery<FriendRecord[]>('friends', listFriends);
 /** Friends' ghosts here, newest run first (listGhosts). */
 export const useGhosts = () => useQuery<GhostItem[]>('ghosts', (db) => listGhosts(db));
 

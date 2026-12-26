@@ -1,26 +1,39 @@
 import { Stack, router, useLocalSearchParams } from 'expo-router';
 import { Alert, Platform, Share, StyleSheet, View } from 'react-native';
 
-import { formatDistance, formatFinish, targetFinishOrNull } from '@/core';
-import { deleteRoute, duplicateRoute, renameRoute } from '@/data';
+import { UNNAMED_SENDER, formatDistance, formatFinish, possessive, targetFinishOrNull } from '@/core';
+import { deleteRoute, duplicateRoute, isFriendRun, renameRoute, type RunRecord } from '@/data';
 import { ElevationProfile, RouteShape } from '@/features/charts/Charts';
 import { shareRouteGpx } from '@/services/export';
 import { countedRuns } from '@/state/counted-runs';
-import { useMutation, useRoute, useRuns } from '@/state/data-store';
+import { useFriends, useGhosts, useMutation, useRoute, useRunRecord, useRuns } from '@/state/data-store';
 import { selectRoute, setRunMode } from '@/state/selection';
 import { startLinkFor } from '@/state/start-link';
 import { Button, ListRow, ListSection, Screen, space } from '@/ui';
-import { formatDayTime } from '@/ui/dates';
+import { formatDayTime, formatShortDay } from '@/ui/dates';
 
 export default function RouteDetail() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const { data: route } = useRoute(id);
   const { data: runs } = useRuns(id);
+  // by id: on a route made from a friend's ghost they're his rows, which a list of your runs leaves out
+  const { data: reference } = useRunRecord(route?.referenceRunId);
+  const { data: baseline } = useRunRecord(route?.baselineRunId);
+  const { data: ghosts } = useGhosts();
+  const { data: friends } = useFriends();
   const mutate = useMutation();
 
   if (!route) return <Screen>{null}</Screen>;
-  const reference = runs?.find((r) => r.id === route.referenceRunId);
-  const baseline = runs?.find((r) => r.id === route.baselineRunId);
+  const onRoute = (ghosts ?? []).flatMap((g) => g.placements.filter((p) => p.routeId === route.id).map((p) => ({ ghost: g, finishSec: p.finishSec })));
+  /** A friend's row: "Sam’s ghost", by the name he has now. */
+  const friendsGhost = (r: RunRecord) => `${possessive(friends?.find((f) => f.id === r.friendId)?.name ?? onRoute.find((g) => g.ghost.ghostId === r.ghostId)?.ghost.friendName ?? UNNAMED_SENDER)} ghost`;
+  /** The reference or baseline row: what it is, and where it opens. */
+  const pacingRow = (r: RunRecord | null | undefined) =>
+    !r
+      ? { subtitle: undefined, onPress: undefined }
+      : isFriendRun(r) && r.ghostId !== null
+        ? { subtitle: friendsGhost(r), onPress: () => router.push(`/ghost/${r.ghostId}`) }
+        : { subtitle: formatDayTime(r.startedAt), onPress: () => router.push(`/run/${r.id}`) };
   const refFinish = reference?.finishSec ?? null;
   const target = route.target && refFinish !== null ? targetFinishOrNull(refFinish, route.target) : null;
   // over the runs that count toward bests (no simulated run on a real route), as on the Routes list
@@ -35,17 +48,21 @@ export default function RouteDetail() {
     router.push(`/routes/${copy.id}`);
   };
   const remove = () =>
-    Alert.alert(`Delete “${route.name}”?`, 'The route and all of its runs will be deleted. This cannot be undone.', [
-      { text: 'Cancel', style: 'cancel' },
-      {
-        text: 'Delete',
-        style: 'destructive',
-        onPress: async () => {
-          await mutate((db) => deleteRoute(db, route.id));
-          router.back();
+    Alert.alert(
+      `Delete “${route.name}”?`,
+      `The route and all of its runs will be deleted. This cannot be undone.${onRoute.length > 0 ? ' Friends’ ghosts stay under History › Friends.' : ''}`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            await mutate((db) => deleteRoute(db, route.id));
+            router.back();
+          },
         },
-      },
-    ]);
+      ],
+    );
   const exportGpx = () =>
     void mutate((db) => shareRouteGpx(db, route)).catch((e: unknown) => Alert.alert('Export Failed', e instanceof Error ? e.message : String(e)));
   // a link that starts this route from the Shortcuts app, a Home Screen icon or the Action button
@@ -91,20 +108,8 @@ export default function RouteDetail() {
       </ListSection>
 
       <ListSection header="Pacing" footer="Change the reference from a run's page. The original baseline only changes if you replace it there.">
-        <ListRow
-          title="Reference"
-          subtitle={reference ? formatDayTime(reference.startedAt) : undefined}
-          value={refFinish !== null ? formatFinish(refFinish) : '—'}
-          numericValue
-          onPress={reference ? () => router.push(`/run/${reference.id}`) : undefined}
-        />
-        <ListRow
-          title="Original Baseline"
-          subtitle={baseline ? formatDayTime(baseline.startedAt) : undefined}
-          value={baseline?.finishSec != null ? formatFinish(baseline.finishSec) : '—'}
-          numericValue
-          onPress={baseline ? () => router.push(`/run/${baseline.id}`) : undefined}
-        />
+        <ListRow title="Reference" {...pacingRow(reference)} value={refFinish !== null ? formatFinish(refFinish) : '—'} numericValue />
+        <ListRow title="Original Baseline" {...pacingRow(baseline)} value={baseline?.finishSec != null ? formatFinish(baseline.finishSec) : '—'} numericValue />
         <ListRow
           title="Ghost Target"
           subtitle={target !== null && route.target?.negativeSplitPercent ? `${route.target.negativeSplitPercent}% negative split` : undefined}
@@ -128,6 +133,21 @@ export default function RouteDetail() {
           />
         ))}
       </ListSection>
+      {onRoute.length > 0 ? (
+        <ListSection header="Friends’ Ghosts">
+          {onRoute.map(({ ghost, finishSec }) => (
+            <ListRow
+              key={ghost.ghostId}
+              icon="person.fill"
+              title={ghost.friendName}
+              subtitle={formatShortDay(ghost.startedAt)}
+              value={formatFinish(finishSec)}
+              numericValue
+              onPress={() => router.push(`/ghost/${ghost.ghostId}`)}
+            />
+          ))}
+        </ListSection>
+      ) : null}
 
       <View style={styles.primary}>
         <Button

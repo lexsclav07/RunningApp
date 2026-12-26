@@ -8,13 +8,18 @@ import HistoryScreen from '@/app/(tabs)/history/index';
 import RouteHistory from '@/app/(tabs)/history/[routeId]';
 import RoutesScreen from '@/app/(tabs)/routes/index';
 import type { RunSummary, TimeProfile } from '@/core';
-import type { RouteListItem, RouteRecord, RunRecord } from '@/data';
+import type { FriendRecord, GhostItem, PersistedRunConfig, RouteListItem, RouteRecord, RunRecord } from '@/data';
 import { setRunMode } from '@/state/selection';
 import { formatDay, formatDayTime, formatTime } from '@/ui/dates';
 import { palettes } from '@/ui/theme';
 
-const mockDb: { route?: RouteRecord; routes?: RouteListItem[]; runs?: RunRecord[] } = { routes: [], runs: [] };
+const mockDb: { route?: RouteRecord; routes?: RouteListItem[]; runs?: RunRecord[]; friends?: FriendRecord[]; ghosts?: GhostItem[] } = {
+  routes: [],
+  runs: [],
+};
 jest.mock('@/state/data-store', () => ({
+  useFriends: () => ({ data: mockDb.friends }),
+  useGhosts: () => ({ data: mockDb.ghosts }),
   useRoutes: () => ({ data: mockDb.routes }),
   useRoute: () => ({ data: mockDb.route }),
   useRuns: () => ({ data: mockDb.runs }),
@@ -111,6 +116,93 @@ beforeEach(() => {
     run('recording', 9, 600, 0, { mode: 'record' }),
   ];
   mockDb.routes = [listed('loop', 'Loop', { runCount: 5 })];
+  mockDb.friends = [friend('sam', 'Sam'), friend('alex', 'Alexandra')];
+  mockDb.ghosts = [];
+});
+
+const friend = (id: string, name: string): FriendRecord => ({ id, name, sentKey: name.toLowerCase(), createdAt: 0 });
+const ghostOf = (friendId: string, ghostId: string): GhostItem =>
+  ({ ghostId, homeRunId: `${ghostId}-home`, friendId, friendName: friendId, startedAt: 0, addedAt: 0, distance: 5000, timeSec: 1500, simulated: false, isSample: false, routeName: null, anywhere: null, placements: [] }) as GhostItem;
+/** Your run `daysAgo` against `friendId`'s ghost: on the loop, or with `anywhere` by distance. */
+function vs(friendId: string, id: string, daysAgo: number, margin: number | null, o: Partial<RunRecord> & { anywhere?: boolean; simulatedGhost?: boolean; name?: string } = {}): RunRecord {
+  const { anywhere, simulatedGhost, name, ...rest } = o;
+  const r = run(id, daysAgo, margin === null ? null : 600, margin, anywhere ? { routeId: null, mode: 'distance', ...rest } : rest);
+  const config = {
+    mode: r.mode,
+    routeId: r.routeId,
+    referenceRunId: `${friendId}-row`,
+    opponent: 'friend',
+    friend: { ghostId: `g-${friendId}`, friendId, name: name ?? friendId, finishSec: 610, distance: LENGTH, simulated: simulatedGhost ?? false },
+  } as PersistedRunConfig;
+  return { ...r, config };
+}
+
+describe('History tab: friends', () => {
+  it('lists each friend after the routes, with your record against their ghosts', async () => {
+    mockDb.runs!.push(
+      vs('sam', 'w1', 1, 12),
+      vs('sam', 'w2', 2, 3, { anywhere: true }),
+      vs('sam', 'w3', 4, 1),
+      vs('sam', 'l1', 6, -4, { anywhere: true }),
+      vs('sam', 'l2', 8, -2),
+    );
+    mockDb.ghosts = [ghostOf('sam', 'g-sam'), ghostOf('alex', 'g-alex')];
+    await render(<HistoryScreen />);
+    expect(headings()).toEqual(['ROUTES', 'FRIENDS', 'THIS WEEK', 'LAST 8 WEEKS', 'PERSONAL RECORDS']);
+    expect(screen.getByText('5 races · 3\u2060–\u20602 · Yesterday')).toBeTruthy();
+    expect(screen.getByText('1 ghost · No races yet')).toBeTruthy();
+    expect(screen.getByText('Your wins and losses against each friend’s ghosts, on routes and anywhere.')).toBeTruthy();
+    // the one you raced last comes first
+    const names = screen.getAllByRole('button').map((b) => b.props.accessibilityLabel as string).filter((l) => /^(Sam|Alexandra),/.test(l));
+    expect(names.map((l) => l.split(',')[0])).toEqual(['Sam', 'Alexandra']);
+    await fireEvent.press(screen.getByRole('button', { name: /^Sam, / }));
+    expect(router.push).toHaveBeenCalledWith('/history/friend/sam');
+  });
+
+  it('leaves races against friends out of each route’s ghost record', async () => {
+    mockDb.runs!.push(vs('sam', 'w1', 1, 12), vs('sam', 'w2', 2, 8));
+    await render(<HistoryScreen />);
+    expect(screen.getByText('5 runs · Ghost 1\u2060–\u20601 · Yesterday')).toBeTruthy();
+  });
+
+  it('shows the result of simulated races but doesn’t count them', async () => {
+    mockDb.runs = [vs('sam', 'simulated run', 1, 12, { source: 'simulated' }), vs('sam', 'simulated ghost', 2, 12, { simulatedGhost: true })];
+    await render(<HistoryScreen />);
+    expect(screen.getByText('2 races · Yesterday')).toBeTruthy();
+  });
+
+  it('names a friend who has gone by the name he had', async () => {
+    mockDb.friends = [];
+    mockDb.runs = [vs('sam', 'w1', 1, 12, { name: 'Sam' })];
+    await render(<HistoryScreen />);
+    expect(screen.getByRole('button', { name: /^Sam, 1 race/ })).toBeTruthy();
+  });
+
+  it('isn’t empty with only races anywhere', async () => {
+    mockDb.routes = [];
+    mockDb.runs = [vs('sam', 'w1', 1, 12, { anywhere: true })];
+    await render(<HistoryScreen />);
+    expect(screen.queryByText('No Runs Yet')).toBeNull();
+    expect(headings()[0]).toBe('FRIENDS');
+    expect(screen.queryByText('ROUTES')).toBeNull();
+  });
+
+  it('is empty with only friends’ ghosts and no races', async () => {
+    mockDb.routes = [];
+    mockDb.runs = [];
+    mockDb.ghosts = [ghostOf('sam', 'g-sam')];
+    await render(<HistoryScreen />);
+    expect(screen.getByText('No Runs Yet')).toBeTruthy();
+  });
+
+  it.each([
+    ['friends', () => (mockDb.friends = undefined)],
+    ['ghosts', () => (mockDb.ghosts = undefined)],
+  ])('is blank until the %s have loaded', async (_, unload) => {
+    unload();
+    await render(<HistoryScreen />);
+    expect(screen.queryAllByText(/./)).toEqual([]);
+  });
 });
 
 describe('History tab', () => {
@@ -346,6 +438,31 @@ describe('Route history', () => {
     for (const name of [/9:46/, /10:05/, /DNF/, /Baseline/]) {
       expect(StyleSheet.flatten(row(name).getByTestId('race-mark-room').props.style).width).toBe(width);
     }
+  });
+});
+
+describe('Route history: races against friends', () => {
+  it('keeps them out of the ghost record, and says so', async () => {
+    mockDb.runs = [run('won', 1, 586, 14), vs('sam', 'vs sam', 0, 12), vs('sam', 'lost to sam', 2, -6)];
+    await render(<RouteHistory />);
+    expect(screen.getByLabelText('Ghost Record 1–0, wins–losses vs the ghost')).toBeTruthy();
+    expect(screen.getByText('Races against friends don’t count toward your ghost record.')).toBeTruthy();
+  });
+
+  it('marks each by who it was against, by the name he has now', async () => {
+    mockDb.friends = [friend('sam', 'Samuel')];
+    const races = [vs('sam', 'vs sam', 0, 12), vs('sam', 'lost to sam', 2, -6)];
+    mockDb.runs = races;
+    await render(<RouteHistory />);
+    const day = (r: RunRecord) => formatDay(r.startedAt);
+    expect(screen.getByRole('button', { name: `${day(races[0])}, vs\u00a0Samuel, 10:00, Beat Samuel by 0:12` })).toBeTruthy();
+    expect(screen.getByRole('button', { name: `${day(races[1])}, vs\u00a0Samuel, 10:00, Samuel won by 0:06` })).toBeTruthy();
+  });
+
+  it('says both when simulated runs and friends’ races are left out', async () => {
+    mockDb.runs!.push(vs('sam', 'vs sam', 0, 12));
+    await render(<RouteHistory />);
+    expect(screen.getByText('Simulated runs don\'t count toward your ghost record. Races against friends don’t count toward your ghost record.')).toBeTruthy();
   });
 });
 

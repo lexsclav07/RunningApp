@@ -1,30 +1,62 @@
+import type { ReactNode } from 'react';
 import { StyleSheet, View } from 'react-native';
 
-import { DEAD_HEAT_SEC, formatClock, formatDelta, formatDistance, formatFinish, formatPace, gapScale, gapTrail, raceResult, type GapPoint, type RaceResult, type SplitResult } from '@/core';
+import {
+  DEAD_HEAT_SEC,
+  formatClock,
+  formatDelta,
+  formatDistance,
+  formatFinish,
+  formatPace,
+  gapScale,
+  gapTrail,
+  possessive,
+  raceResult,
+  shortName,
+  type Climb,
+  type GapPoint,
+  type RaceResult,
+  type SplitResult,
+} from '@/core';
 import type { PersistedRunConfig, RouteRecord, RunRecord } from '@/data';
 import { GapPlot, gapSummary } from '@/features/charts/GapPlot';
 import { RunMap } from '@/features/charts/RunMap';
-import { useRunRecord, useRuns } from '@/state/data-store';
+import { useFriends, useRunRecord, useRuns } from '@/state/data-store';
 import { Badge, GhostMark, ListRow, ListSection, Text, fonts, numeric, space, useTheme } from '@/ui';
-import { formatDayTime } from '@/ui/dates';
+import { formatDayTime, formatShortDay } from '@/ui/dates';
 
 import { facts } from './facts';
-import { raceSeries, verdict } from './race';
+import { friendNameOf, friendVerdict, raceSeries, verdict } from './race';
 import { recordName, recordsSetByRun } from './records';
 
-/** The earlier run that was raced, as a row title and within a sentence. */
-const RACED_TITLE = { reference: 'Reference Run', best: 'Your Best Run', latest: 'Your Last Run', friend: 'Friend’s Ghost' } as const;
-const RACED_NAME = { reference: 'reference run', best: 'best run', latest: 'last run', friend: 'friend’s ghost' } as const;
+type OwnOpponent = Exclude<NonNullable<PersistedRunConfig['opponent']>, 'friend'>;
+/** The earlier run of yours that was raced, as a row title and within a sentence. A friend's ghost is named by its friend. */
+const RACED_TITLE: Record<OwnOpponent, string> = { reference: 'Reference Run', best: 'Your Best Run', latest: 'Your Last Run' };
+const RACED_NAME: Record<OwnOpponent, string> = { reference: 'reference run', best: 'best run', latest: 'last run' };
+const own = (config: PersistedRunConfig): OwnOpponent => (config.opponent === undefined || config.opponent === 'friend' ? 'reference' : config.opponent);
 
 const GRAPH_HEIGHT = 180;
 /** Largest text in the splits table: four columns have to fit. */
 const TABLE_TEXT = 1.4;
+/** Longest friend's name heading the splits table, in characters: his first name, cut short past this. */
+const SPLIT_NAME_MAX = 9;
 
 /** Which ghost it was: "target 24:30", or without a target "25:02 reference run", without its time if that run was deleted. */
 function ghostName(config: PersistedRunConfig, racedSec: number | null): string {
   if (config.targetFinishSec !== null) return `target ${formatFinish(config.targetFinishSec)}`;
-  const name = RACED_NAME[config.opponent ?? 'reference'];
+  const name = RACED_NAME[own(config)];
   return racedSec === null ? name : `${formatFinish(racedSec)} ${name}`;
+}
+
+/**
+ * The friend's run that was raced, under the verdict: "Sam’s 23:58 run · 3 Dec", or anywhere "Sam’s 23:58
+ * for 5.14 km · 3 Dec". The time and distance were kept with the race; the day goes once his ghost is deleted.
+ */
+function friendRunName(friend: NonNullable<PersistedRunConfig['friend']>, name: string, anywhere: boolean, startedAt: number | null): string {
+  const what = anywhere ? `for ${formatDistance(friend.distance)}` : 'run';
+  return [`${possessive(name)} ${formatFinish(friend.finishSec)} ${what}`, friend.simulated ? 'Simulated' : null, startedAt !== null ? formatShortDay(startedAt) : null]
+    .filter(Boolean)
+    .join('\u00a0· ');
 }
 
 /** A gap's text colour; grey when it shows as 00:00. */
@@ -37,7 +69,7 @@ interface Comparison { title: string; time: string | undefined; gap: number }
  * without a verdict; and when the run raced was also the previous best, it's listed once. A gap between
  * two finish times is taken from the times as shown, to the second, so that they add up.
  */
-function comparisons(run: RunRecord, racedSec: number | null, hasVerdict: boolean): Comparison[] {
+function comparisons(run: RunRecord, racedSec: number | null, hasVerdict: boolean, friend: string | null): Comparison[] {
   const r = run.summary?.route;
   if (!r) return [];
   const toRaced = r.baselineFinalAdvantage;
@@ -49,20 +81,26 @@ function comparisons(run: RunRecord, racedSec: number | null, hasVerdict: boolea
   const toBest = best !== null ? best - finish! : null;
   const racedBest = toBest !== null && toRaced !== null && Math.abs(toBest - toRaced) < DEAD_HEAT_SEC;
   const rows: Comparison[] = [];
+  // against a friend: his ghost where no verdict named him, then only your own previous best
+  if (friend !== null) {
+    if (!hasVerdict && toGhost !== null) rows.push({ title: `${possessive(friend)} Ghost`, time: undefined, gap: toGhost });
+    if (best !== null) rows.push({ title: 'Your Previous Best', time: formatFinish(best), gap: shownGap(best) });
+    return rows;
+  }
   if (!hasVerdict && toGhost !== null) {
     const name = ghostName(run.config, racedSec);
     rows.push({ title: 'Your Ghost', time: name[0].toUpperCase() + name.slice(1), gap: toGhost });
   }
   if (hasTarget && toRaced !== null && !racedBest) {
-    rows.push({ title: RACED_TITLE[run.config.opponent ?? 'reference'], time: racedSec !== null ? formatFinish(racedSec) : undefined, gap: finish === null ? toRaced : shownGap(racedSec ?? finish + toRaced) });
+    rows.push({ title: RACED_TITLE[own(run.config)], time: racedSec !== null ? formatFinish(racedSec) : undefined, gap: finish === null ? toRaced : shownGap(racedSec ?? finish + toRaced) });
   }
   if (best !== null && (hasTarget || !racedBest)) rows.push({ title: 'Your Previous Best', time: formatFinish(best), gap: shownGap(best) });
   return rows;
 }
 
-/** Who won, by how much, and against which ghost. */
-function Verdict({ result, ghost }: { result: RaceResult; ghost: string | null }) {
-  const text = verdict(result);
+/** Who won, by how much, and against which ghost: yours, or `friend`'s. */
+function Verdict({ result, ghost, friend }: { result: RaceResult; ghost: string | null; friend: string | null }) {
+  const text = friend !== null ? friendVerdict(result, friend) : verdict(result);
   const color = { won: 'aheadText', lost: 'behindText', tie: 'label' }[result.outcome];
   return (
     <View style={styles.verdict} accessible accessibilityRole="header" accessibilityLabel={[text, ghost].filter(Boolean).join(', ')}>
@@ -80,9 +118,12 @@ function Verdict({ result, ghost }: { result: RaceResult; ghost: string | null }
   );
 }
 
-/** The whole race: the gap to the ghost from the start to the finish, or to where the run ended. Holds its place while the route loads. */
-function RaceGraph({ series, route }: { series: GapPoint[]; route: RouteRecord | undefined }) {
-  if (!route) return <View style={[styles.graph, { height: GRAPH_HEIGHT }]} />;
+/**
+ * The whole race: the gap to the ghost from the start to the finish (the route's end, or anywhere the
+ * friend's distance), or to where the run ended. `xMax` undefined holds its place while the route loads.
+ */
+function RaceGraph({ series, xMax, climbs, name }: { series: GapPoint[]; xMax: number | undefined; climbs?: readonly Climb[]; name?: string }) {
+  if (xMax === undefined) return <View style={[styles.graph, { height: GRAPH_HEIGHT }]} />;
   const extremes = gapTrail(series);
   const current = series[series.length - 1].advantage;
   return (
@@ -92,18 +133,18 @@ function RaceGraph({ series, route }: { series: GapPoint[]; route: RouteRecord |
         height={GRAPH_HEIGHT}
         points={series}
         scale={gapScale(extremes, current)}
-        xMax={route.geometry.length}
-        climbs={route.climbs}
+        xMax={xMax}
+        climbs={climbs}
         drawIn
-        accessibilityLabel={gapSummary({ ...extremes, current })}
+        accessibilityLabel={gapSummary({ ...extremes, current }, name)}
       />
     </View>
   );
 }
 
-/** One checkpoint. `raced` adds the ghost's split and the overall gap. */
-function SplitRow({ s, raced }: { s: SplitResult; raced: boolean }) {
-  const spoken = [`split ${formatClock(s.actualSplit)}`, ...(raced ? [`ghost ${formatClock(s.targetSplit)}`, `${formatDelta(s.cumulativeDiff)} overall`] : [])];
+/** One checkpoint. `raced` adds the ghost's split (spoken as `ghost`, or the friend's name) and the overall gap. */
+function SplitRow({ s, raced, ghost }: { s: SplitResult; raced: boolean; ghost: string }) {
+  const spoken = [`split ${formatClock(s.actualSplit)}`, ...(raced ? [`${ghost} ${formatClock(s.targetSplit)}`, `${formatDelta(s.cumulativeDiff)} overall`] : [])];
   return (
     <View style={styles.split} accessible accessibilityLabel={`${formatDistance(s.d)}: ${spoken.join(', ')}`}>
       <Text variant="subheadline" numeric maxFontSizeMultiplier={TABLE_TEXT} style={styles.splitD}>
@@ -128,11 +169,13 @@ function SplitRow({ s, raced }: { s: SplitResult; raced: boolean }) {
 
 /**
  * One completed run: the race result first, then comparisons, the run itself and its splits. `route` is
- * undefined while it loads and null when it no longer exists (a backup can restore a run without its route).
+ * undefined while it loads and null when it no longer exists (a backup can restore a run without its route)
+ * or never did (a race anywhere). `underGraph` is what the screen adds under the race, such as a Send button.
  */
-export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord | null | undefined }) {
+export function RunReport({ run, route, underGraph }: { run: RunRecord; route: RouteRecord | null | undefined; underGraph?: ReactNode }) {
   const { colors } = useTheme();
   const { data: allRuns } = useRuns();
+  const { data: friends } = useFriends();
   const opponent = useRunRecord(run.config.referenceRunId ?? undefined);
   const s = run.summary;
   if (!s) return null;
@@ -140,17 +183,44 @@ export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord |
   const headline = r?.finishSec ?? s.runSec;
   const result = raceResult(run);
   // a recording is only ever measured against itself
-  const raced = run.mode === 'route';
+  const anywhere = run.mode === 'distance';
+  const raced = run.mode === 'route' || anywhere;
   const series = raced ? raceSeries(run) : [];
+  const friend = run.config.friend ?? null;
+  // his name now, else as it was when the race started
+  const friendName = friendNameOf(run, new Map((friends ?? []).map((f) => [f.id, f.name])));
   const racedSec = opponent.data?.finishSec ?? null;
   const name = ghostName(run.config, racedSec);
   // blank while its time loads, so the line doesn't change under the reader
-  const ghost = run.config.targetFinishSec !== null ? name : opponent.loading && opponent.data === undefined ? null : `your ${name}`;
+  const waiting = opponent.loading && opponent.data === undefined;
+  const ghost =
+    friend && friendName !== null
+      ? waiting
+        ? null
+        : friendRunName(friend, friendName, anywhere, opponent.data?.startedAt ?? null)
+      : run.config.targetFinishSec !== null
+        ? name
+        : waiting
+          ? null
+          : `your ${name}`;
   const previousBest = r?.completed && r.finishSec !== null && r.previousBestSec != null ? r.previousBestSec : null;
   // simulated runs never set records
   const newRouteBest = (run.source === 'gps' || run.isSample) && previousBest !== null && r!.finishSec! < previousBest;
-  const compared = raced ? comparisons(run, racedSec, !!result) : [];
-  const timeLabel = !r ? ['Time', 'TIME'] : r.completed ? ['Finish time', 'FINISH TIME'] : ['Route not completed, run time', 'ROUTE NOT COMPLETED'];
+  const compared = raced ? comparisons(run, racedSec, !!result, friendName) : [];
+  // anywhere, the race is to the friend's distance
+  const raceTo = anywhere && friend ? formatDistance(friend.distance) : null;
+  const shortOf = raceTo !== null && r && !r.completed ? `${(s.distance / 1000).toFixed(2)} of ${raceTo}` : null;
+  const timeLabel = !r
+    ? ['Time', 'TIME']
+    : raceTo !== null
+      ? r.completed
+        ? [`Time for ${raceTo}`, `TIME FOR ${raceTo.toUpperCase()}`]
+        : ['Race not finished, run time', 'RACE NOT FINISHED']
+      : r.completed
+        ? ['Finish time', 'FINISH TIME']
+        : ['Route not completed, run time', 'ROUTE NOT COMPLETED'];
+  const graphTo = anywhere ? friend?.distance : route?.geometry.length;
+  const splitName = friendName ?? 'ghost';
   const badges: { label: string; tone?: 'accent' | 'warning' }[] = [
     ...(newRouteBest ? [{ label: 'New Route Best', tone: 'accent' as const }] : []),
     ...(run.source === 'simulated' ? [{ label: 'Simulated' }] : []),
@@ -163,14 +233,23 @@ export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord |
   return (
     <>
       <View style={styles.hero}>
-        {result ? <Verdict result={result} ghost={ghost} /> : null}
-        <View style={styles.finish} accessible accessibilityLabel={[`${timeLabel[0]} ${formatFinish(headline)}`, formatDayTime(run.startedAt), ...badges.map((b) => b.label)].join(', ')}>
+        {result ? <Verdict result={result} ghost={ghost} friend={friendName} /> : null}
+        <View
+          style={styles.finish}
+          accessible
+          accessibilityLabel={[`${timeLabel[0]} ${formatFinish(headline)}`, shortOf, formatDayTime(run.startedAt), ...badges.map((b) => b.label)].filter(Boolean).join(', ')}
+        >
           <Text variant="footnote" color="secondaryLabel" weight="600" style={styles.caps}>
             {timeLabel[1]}
           </Text>
           <Text numberOfLines={1} adjustsFontSizeToFit maxFontSizeMultiplier={1.4} style={[styles.time, result && styles.timeBelowVerdict, numeric]}>
             {formatFinish(headline)}
           </Text>
+          {shortOf !== null ? (
+            <Text variant="subheadline" color="secondaryLabel" numeric>
+              {shortOf}
+            </Text>
+          ) : null}
           <View style={styles.when}>
             <Text variant="footnote" color="secondaryLabel">
               {formatDayTime(run.startedAt)}
@@ -184,7 +263,10 @@ export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord |
             ) : null}
           </View>
         </View>
-        {series.length > 0 && route !== null ? <RaceGraph series={series} route={route} /> : null}
+        {series.length > 0 && (anywhere || route !== null) ? (
+          <RaceGraph series={series} xMax={graphTo} climbs={anywhere ? undefined : route?.climbs} name={friendName ?? undefined} />
+        ) : null}
+        {underGraph}
       </View>
 
       {compared.length > 0 ? (
@@ -290,17 +372,18 @@ export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord |
           header="Splits"
           footer={
             raced
-              ? 'Your split, your ghost’s split, and your overall time ahead (+) or behind (−) at each checkpoint.'
+              ? `Your split, ${friendName !== null ? possessive(friendName) : 'your ghost’s'} split, and your overall time ahead (+) or behind (−) at each checkpoint.`
               : 'Your time from each checkpoint to the next.'
           }
         >
           <View style={styles.split}>
-            {['', 'SPLIT', ...(raced ? ['GHOST', 'OVERALL'] : [])].map((h, i) => (
+            {['', 'SPLIT', ...(raced ? [friendName !== null ? shortName(friendName, SPLIT_NAME_MAX).toUpperCase() : 'GHOST', 'OVERALL'] : [])].map((h, i) => (
               <Text
-                key={h || i}
+                key={i}
                 variant="caption2"
                 color="secondaryLabel"
                 weight="600"
+                numberOfLines={1}
                 maxFontSizeMultiplier={TABLE_TEXT}
                 style={i === 0 ? styles.splitD : [styles.splitCol, i === 3 && styles.splitGap]}
               >
@@ -309,7 +392,7 @@ export function RunReport({ run, route }: { run: RunRecord; route: RouteRecord |
             ))}
           </View>
           {r.splits.map((sp) => (
-            <SplitRow key={sp.index} s={sp} raced={raced} />
+            <SplitRow key={sp.index} s={sp} raced={raced} ghost={splitName} />
           ))}
         </ListSection>
       ) : null}

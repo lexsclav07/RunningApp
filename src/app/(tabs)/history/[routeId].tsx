@@ -5,10 +5,10 @@ import { climbTimes, formatClock, formatDelta, formatDistance, formatFinish, rac
 import { FinishTimeChart } from '@/features/charts/Charts';
 import { RaceMark, resultText, useRaceMarkSize } from '@/features/runs/RaceMark';
 import { facts, runFacts, timesToTellApart } from '@/features/runs/facts';
-import { ghostRecordFor, recordText } from '@/features/runs/race';
-import type { RunRecord } from '@/data';
+import { friendNameOf, ghostRecordFor, recordText } from '@/features/runs/race';
+import { isFriendRace, type RunRecord } from '@/data';
 import { countedRuns } from '@/state/counted-runs';
-import { useRoute, useRuns } from '@/state/data-store';
+import { useFriends, useRoute, useRuns } from '@/state/data-store';
 import { Button, GhostMark, ListRow, ListSection, Screen, Tile, TileGrid, space } from '@/ui';
 import { formatDay } from '@/ui/dates';
 
@@ -18,6 +18,7 @@ export default function RouteHistory() {
   const { routeId } = useLocalSearchParams<{ routeId: string }>();
   const { data: route } = useRoute(routeId);
   const { data: runs } = useRuns(routeId);
+  const { data: friends } = useFriends();
   const mark = useRaceMarkSize();
   if (!route || !runs) return <Screen>{null}</Screen>;
 
@@ -34,7 +35,14 @@ export default function RouteHistory() {
   const ghost = ghostRecordFor(route.isSample, runs);
   const results = runs.map(raceResult);
   const raced = results.some((r) => r !== null);
-  const uncounted = runs.some((r, i) => results[i] !== null && r.source === 'simulated' && !r.isSample);
+  const uncounted = runs.some((r, i) => results[i] !== null && r.source === 'simulated' && !r.isSample && !isFriendRace(r));
+  const friendRaced = runs.some((r, i) => results[i] !== null && isFriendRace(r));
+  // each race against a friend names him as he's called now
+  const names = new Map((friends ?? []).map((f) => [f.id, f.name]));
+  const against = runs.map((r) => friendNameOf(r, names));
+  const footer = [uncounted ? "Simulated runs don't count toward your ghost record." : null, friendRaced ? 'Races against friends don’t count toward your ghost record.' : null]
+    .filter(Boolean)
+    .join(' ');
   const dayOf = (run: { runId: string } | null) => {
     const at = stats.series.find((s) => s.runId === run?.runId)?.startedAt;
     return at === undefined ? undefined : formatDay(at);
@@ -81,22 +89,22 @@ export default function RouteHistory() {
         </ListSection>
       ) : null}
 
-      <ListSection header="Runs" footer={uncounted ? "Simulated runs don't count toward your ghost record." : undefined}>
+      <ListSection header="Runs" footer={footer || undefined}>
         {runs.map((r, i) => (
           <ListRow
             key={r.id}
             title={formatDay(r.startedAt)}
-            subtitle={runFacts(r, route, times[i])}
+            subtitle={runFacts(r, route, times[i], against[i])}
             value={r.finishSec !== null ? formatFinish(r.finishSec) : 'DNF'}
             numericValue
             accessory={
               raced ? (
                 <View testID="race-mark-room" style={{ width: mark.width }}>
-                  <RaceMark run={r} />
+                  <RaceMark run={r} friend={against[i]} />
                 </View>
               ) : undefined
             }
-            accessoryLabel={results[i] ? resultText(results[i]) : undefined}
+            accessoryLabel={results[i] ? resultText(results[i], against[i]) : undefined}
             onPress={() => router.push(`/run/${r.id}`)}
           />
         ))}

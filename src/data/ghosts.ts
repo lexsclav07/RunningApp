@@ -50,6 +50,8 @@ export interface GhostItem {
   addedAt: number;
   /** The whole run's distance (m). */
   distance: number;
+  /** The friend's time (s): on the file's own route when it fitted there, else the whole run's. */
+  timeSec: number;
   simulated: boolean;
   isSample: boolean;
   /** The file's route name; null when it had none. */
@@ -267,6 +269,7 @@ export async function listGhosts(db: SqlDb, filter: { friendId?: string; routeId
       startedAt: home.startedAt,
       addedAt: home.config.ghost?.addedAt ?? home.startedAt,
       distance: home.summary?.distance ?? home.distance ?? 0,
+      timeSec: ghostTime(home),
       simulated: home.config.source === 'simulated',
       isSample: home.isSample,
       routeName: home.config.ghost?.routeName ?? null,
@@ -275,6 +278,13 @@ export async function listGhosts(db: SqlDb, filter: { friendId?: string; routeId
     });
   }
   return out;
+}
+
+/** A home row's time: its route finish when it was measured on the file's own route, else its whole run. */
+function ghostTime(home: RunRecord): number {
+  const s = home.summary;
+  if (!s) return 0;
+  return s.route?.completed && s.route.finishSec !== null ? s.route.finishSec : s.runSec;
 }
 
 /** One ghost by its id (the sender's run id); its events come separately (getRunEvents of homeRunId). */
