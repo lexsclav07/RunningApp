@@ -19,12 +19,12 @@ import {
   type GhostFile,
 } from '../ghost-file';
 import { fitGhostToRoute } from '../ghost-fit';
-import { makeProjection } from '../geo';
+import { haversine, makeProjection } from '../geo';
 import { buildRouteFromRecording, computeRunProfile } from '../route-builder';
 import { toEvents } from '../sim/events';
 import { makeRoute, twoHills, type SimRoutePoint } from '../sim/routes';
 import { simulateRun } from '../sim/trace';
-import type { SessionEvent } from '../types';
+import type { RoutePoint, SessionEvent } from '../types';
 
 const T0 = Date.UTC(2025, 11, 15, 7, 0, 0); // Mon 15 Dec 2025, 7:00 UTC
 const NOW = T0 + 30 * 86_400_000;
@@ -249,6 +249,32 @@ describe('the ghost file', () => {
       expect(p.ownFit).toBeNull();
       expect(p.recording.distance).toBeGreaterThan(3900);
     });
+  });
+
+  it('a file that would keep the matcher searching its whole route opens quickly, without the route', () => {
+    // 50,000 route points, and after a 40 h pause 10,000 fixes 10 ms apart that never rejoin it: each fix
+    // would search the whole route, twice
+    const points: RoutePoint[] = [];
+    for (let i = 0; i < 50_000; i++) {
+      const p = { lat: 10 + (i * 5) / 111_195, lon: 20, ele: null, d: 0 };
+      p.d = i === 0 ? 0 : points[i - 1].d + haversine(points[i - 1], p);
+      points.push(p);
+    }
+    const fix = (t: number, north: number, east: number) => ({
+      type: 'fix' as const,
+      fix: { t, lat: 10 + north / 111_195, lon: 20 + east / 109_500, hAcc: 5, alt: null, vAcc: null, speed: null, course: null },
+    });
+    const events: SessionEvent[] = [{ type: 'start', t: T0 }];
+    for (let i = 1; i <= 60; i++) events.push(fix(T0 + 1000 * i, 3.3 * i, 0));
+    const resume = T0 + 40 * 3600_000;
+    events.push({ type: 'pause', t: T0 + 60_500 }, { type: 'resume', t: resume });
+    for (let i = 1; i <= 10_000; i++) events.push(fix(resume + 10 * i, 200, 500));
+    events.push({ type: 'finish', t: resume + 10 * 10_001 });
+    const route = { name: 'Everywhere', geometry: { points, length: points.at(-1)!.d, isLoop: false, elevationReliable: false }, climbs: [] };
+    const p = parse(ghostFileText({ ...BASE, run: { ...BASE.run, events, finishSec: 1 }, route }));
+    if (!p.ok) throw new Error(p.error);
+    expect(p.ghost.route).toBeNull();
+    expect(p.ownFit).toBeNull();
   });
 
   it('names are cleaned', () => {

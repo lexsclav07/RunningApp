@@ -246,6 +246,11 @@ export class RunSession {
     return gapTrail(kind === 'ghost' ? r.ghostSeries : r.baselineSeries);
   }
 
+  /** Route segments the route matcher has examined so far (RouteMatcher.work); 0 without one. */
+  matchWork(): number {
+    return this.route?.matcher?.work ?? 0;
+  }
+
   /**
    * Run time vs distance run over the whole run so far (pauses left out), in every mode; null before any
    * distance. See DistanceTrack.

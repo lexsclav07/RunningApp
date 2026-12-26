@@ -113,6 +113,7 @@ export class RouteMatcher {
   private offRouteSinceMs: number | null = null;
   /** Set by resetMotion: the next on-route fix counts as a re-acquisition. */
   private reacquire = false;
+  private searched = 0;
 
   constructor(route: RouteGeometry, opts?: Partial<MatcherOptions>) {
     if (route.points.length === 0) throw new Error('RouteMatcher: route has no points');
@@ -191,6 +192,15 @@ export class RouteMatcher {
     return this.current();
   }
 
+  /**
+   * Route segments examined so far, over every search: what matching has cost. A wide window (a long gap,
+   * a long time off route) or densely spaced points make each fix cost more; measuring a run from a file
+   * someone sent stops at a budget of this (see fitGhostToRoute).
+   */
+  get work(): number {
+    return this.searched;
+  }
+
   /** Clock tick (epoch ms): flags 'lost' once no fix has arrived for more than lostAfterSec. */
   noteTime(nowMs: number): MatchResult {
     if (this.lastFixMs !== null && (nowMs - this.lastFixMs) / 1000 > this.opts.lostAfterSec && this.state !== 'lost') {
@@ -238,6 +248,7 @@ export class RouteMatcher {
     let bestOffset = Infinity;
     let bestCost = Infinity;
     for (let i = this.segmentAt(lo); i + 1 < d.length && d[i] <= hi; i++) {
+      this.searched++;
       const span = d[i + 1] - d[i];
       // only fractions f0..f1 of the segment lie inside the window [lo, hi]
       const f0 = span > 0 ? clamp((lo - d[i]) / span, 0, 1) : 0;

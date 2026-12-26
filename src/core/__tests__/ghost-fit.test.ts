@@ -6,13 +6,13 @@
  */
 import { describe, expect, it } from '@jest/globals';
 
-import { cumulativeDistances, makeProjection } from '../geo';
+import { cumulativeDistances, haversine, makeProjection } from '../geo';
 import { ANYWHERE_MIN_M, fitGhostToRoute, GHOST_FIT, type GhostFit } from '../ghost-fit';
 import { buildRouteFromRecording } from '../route-builder';
 import { toEvents } from '../sim/events';
 import { makeRoute, twoHills, type SimRouteKind, type SimRoutePoint } from '../sim/routes';
 import { simulateRun, type SimulatedRun, type SimulateRunOptions } from '../sim/trace';
-import type { SessionEvent } from '../types';
+import type { RouteGeometry, RoutePoint, SessionEvent } from '../types';
 
 const T0 = Date.UTC(2026, 11, 1, 7, 0, 0);
 const DAY = 86_400_000;
@@ -207,4 +207,50 @@ describe('fitGhostToRoute', () => {
     if (!on.fits || !off.fits) throw new Error('both should fit');
     expect(off.finishSec - on.finishSec).toBeGreaterThan(40);
   });
+
+  describe('a run that would keep the matcher searching a long way gives up instead of hanging', () => {
+    // A hostile file controls both its run and its own route. Each fix costs the route segments in the
+    // matcher's window, which a long gap widens to the whole route, and densely spaced points fill.
+    it('a whole-route window: 50,000 points, then 10,000 fixes off route after a 40 h pause', () => {
+      const route = { geometry: straightRoute(50_000, 5), climbs: [] };
+      const fit = fitGhostToRoute(route, offRouteAfterPause(10_000), { autoPause: false });
+      expect(reason(fit)).toBe('offRoute');
+    });
+
+    it('points 1 cm apart: 20,000 fixes along a 500 m route', () => {
+      const geometry = straightRoute(50_000, 0.01);
+      const events: SessionEvent[] = [{ type: 'start', t: T0 }];
+      for (let i = 0; i < 20_000; i++) events.push({ type: 'fix', fix: fixAt(T0 + 10 * (i + 1), i * 0.02, 0) });
+      events.push({ type: 'finish', t: T0 + 10 * 20_001 });
+      expect(reason(fitGhostToRoute({ geometry, climbs: [] }, events, { autoPause: false }))).toBe('offRoute');
+    });
+  });
 });
+
+/** North of (10° N, 20° E) by `north` m and east by `east` m (a fix with 5 m accuracy). */
+function fixAt(t: number, north: number, east: number) {
+  return { t, lat: 10 + north / 111_195, lon: 20 + east / 109_500, hAcc: 5, alt: null, vAcc: null, speed: null, course: null };
+}
+
+/** A straight route north from (10° N, 20° E): `n` points `stepM` apart, d measured as the parser checks it. */
+function straightRoute(n: number, stepM: number): RouteGeometry {
+  const points: RoutePoint[] = [];
+  for (let i = 0; i < n; i++) {
+    const p = { lat: 10 + (i * stepM) / 111_195, lon: 20, ele: null, d: 0 };
+    p.d = i === 0 ? 0 : points[i - 1].d + haversine(points[i - 1], p);
+    points.push(p);
+  }
+  return { points, length: points[n - 1].d, isLoop: false, elevationReliable: false };
+}
+
+/** A minute along the start of straightRoute, a 40 h pause, then `n` standing fixes 10 ms apart, 500 m off route. */
+function offRouteAfterPause(n: number): SessionEvent[] {
+  const events: SessionEvent[] = [{ type: 'start', t: T0 }];
+  for (let i = 1; i <= 60; i++) events.push({ type: 'fix', fix: fixAt(T0 + 1000 * i, 3.3 * i, 0) });
+  events.push({ type: 'pause', t: T0 + 60_500 });
+  const resume = T0 + 40 * 3600_000;
+  events.push({ type: 'resume', t: resume });
+  for (let i = 1; i <= n; i++) events.push({ type: 'fix', fix: fixAt(resume + 10 * i, 200, 500) });
+  events.push({ type: 'finish', t: resume + 10 * (n + 1) });
+  return events;
+}
