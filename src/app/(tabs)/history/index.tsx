@@ -23,6 +23,8 @@ interface FriendRow {
   name: string;
   races: RunRecord[];
   ghosts: number;
+  /** Every ghost of theirs is sample data: the sample friend. */
+  sample: boolean;
   record: { won: number; lost: number } | null;
   lastRaceAt: number | null;
 }
@@ -37,11 +39,13 @@ function friendRows(friends: readonly FriendRecord[], ghosts: readonly GhostItem
   const ids = new Set([...ghosts.map((g) => g.friendId), ...runs.flatMap((r) => (r.config?.friend ? [r.config.friend.friendId] : []))]);
   const rows = [...ids].map((id): FriendRow => {
     const races = runs.filter((r) => r.config?.friend?.friendId === id);
+    const theirs = ghosts.filter((g) => g.friendId === id);
     return {
       id,
       name: names.get(id) ?? (races[0] ? friendNameOf(races[0], names) : null) ?? ghosts.find((g) => g.friendId === id)?.friendName ?? UNNAMED_SENDER,
       races,
-      ghosts: ghosts.filter((g) => g.friendId === id).length,
+      ghosts: theirs.length,
+      sample: theirs.length > 0 && theirs.every((g) => g.isSample),
       record: friendRecordFor(runs, id),
       lastRaceAt: races.reduce<number | null>((m, r) => (m === null || r.startedAt > m ? r.startedAt : m), null),
     };
@@ -122,8 +126,9 @@ export default function HistoryScreen() {
                       plural(f.races.length, 'race'),
                       f.record ? recordText(f.record) : null,
                       f.lastRaceAt !== null ? formatRelativeDay(f.lastRaceAt, now) : null,
+                      sampleTag({ name: f.name, isSample: f.sample }),
                     )
-                  : facts(plural(f.ghosts, 'ghost'), 'No races yet')
+                  : facts(plural(f.ghosts, 'ghost'), 'No races yet', sampleTag({ name: f.name, isSample: f.sample }))
               }
               onPress={() => router.push(`/history/friend/${f.id}`)}
             />

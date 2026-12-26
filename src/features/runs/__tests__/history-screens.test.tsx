@@ -178,6 +178,16 @@ describe('History tab: friends', () => {
     expect(screen.getByRole('button', { name: /^Sam, 1 race/ })).toBeTruthy();
   });
 
+  it('labels the sample friend as sample once his name no longer says so', async () => {
+    mockDb.friends = [friend('sample', 'Sample Runner')];
+    mockDb.ghosts = [{ ...ghostOf('sample', 'g-sample'), isSample: true }];
+    const { rerender } = await render(<HistoryScreen />);
+    expect(screen.getByText('1 ghost · No races yet')).toBeTruthy();
+    mockDb.friends = [friend('sample', 'Riley')];
+    await rerender(<HistoryScreen />);
+    expect(screen.getByText('1 ghost · No races yet · Sample')).toBeTruthy();
+  });
+
   it('isn’t empty with only races anywhere', async () => {
     mockDb.routes = [];
     mockDb.runs = [vs('sam', 'w1', 1, 12, { anywhere: true })];

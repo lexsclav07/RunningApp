@@ -2,6 +2,8 @@ import {
   buildRouteFromRecording,
   climbBests,
   computeRunProfile,
+  fitGhostToRoute,
+  ghostFileText,
   makeRoute,
   simulateRun,
   toEvents,
@@ -12,25 +14,33 @@ import {
   type SimRoutePoint,
 } from '@/core';
 import {
+  deleteFriendIfUnused,
   deleteRoute,
   deleteRun,
   insertRouteRecord,
   insertRunRecord,
+  listFriends,
   newId,
+  placeGhost,
   routeGain,
+  sentKeyFor,
   type PersistedRunConfig,
   type RouteRecord,
   type RunRecord,
   type SqlDb,
 } from '@/data';
+import { commitImport, planImport } from '@/state/ghost-import';
 import type { RunController, StartRunOptions } from '@/state/run-controller';
 
 /**
- * Sample data for trying the app without running: a 2.4 km loop with two steep hills and five
- * simulated runs. Everything here is flagged is_sample and shown with a "Sample" badge; simulated live
- * runs show "SIMULATED" on the run screen. None of it is real GPS.
+ * Sample data for trying the app without running: a 2.4 km loop with two steep hills, five simulated runs
+ * and a friend's ghost on it ("Sample Runner"), so both friend races can be tried without a second phone.
+ * Everything here is flagged is_sample and shown with a "Sample" badge; simulated live runs show
+ * "SIMULATED" on the run screen. None of it is real GPS.
  */
 export const SAMPLE_ROUTE_NAME = 'Sample · Riverside Hills';
+/** The sample friend: the sender of the sample ghost, and of docs/samples/sample-ghost.ghostpace. */
+export const SAMPLE_FRIEND = 'Sample Runner';
 const SAMPLE_LENGTH = 2400;
 const DAY = 86_400_000;
 
@@ -137,18 +147,38 @@ export async function seedSampleData(db: SqlDb, now = Date.now()): Promise<Route
     if (finish !== null && (bestSec === null || finish < bestSec)) bestSec = finish;
     if (summary.route?.completed) profiles.push(summary.route.profile);
   }
+  // Sample Runner's run of the route, as his phone would send it, a little behind your best
+  const ghostEvents = toEvents(simulateRun(shape, { speed: hillRunner(2.98), startMs: now - 9 * DAY, seed: 106 }).fixes);
+  const fit = fitGhostToRoute(built, ghostEvents, { autoPause: false });
+  if (!fit.fits) throw new Error('The sample ghost doesn’t fit the sample route.');
+  const ghostFile = ghostFileText({
+    sender: SAMPLE_FRIEND,
+    run: { id: newId(), startedAt: (ghostEvents[0] as { t: number }).t, finishSec: fit.finishSec, autoPause: false, simulated: true, events: ghostEvents },
+    route: { name: SAMPLE_ROUTE_NAME, geometry: built.geometry, climbs: built.climbs },
+  });
+
   await db.withTransactionAsync(async () => {
     for (const { run, events } of runs) await insertRunRecord(db, run, events);
     await insertRouteRecord(db, route);
   });
+  // his ghost goes in through the import, as a file from a friend would, but only onto the sample route:
+  // a sample ghost never goes on a route of yours (and the import never matches sample routes)
+  const plan = await planImport(db, ghostFile, undefined, undefined, now);
+  if (plan.kind !== 'ready') throw new Error('The sample ghost couldn’t be added.');
+  const { ghostId } = await commitImport(db, { ...plan, fits: [] }, { kind: 'add' }, { isSample: true, now });
+  await placeGhost(db, ghostId, routeId, fit.summary, fit.finishSec);
   return route;
 }
 
+/** Removes every sample route and run, the sample ghost with them, and the sample friend once nothing is left of him. */
 export async function removeSampleData(db: SqlDb): Promise<void> {
   const routes = await db.getAllAsync<{ id: string }>('SELECT id FROM routes WHERE is_sample = 1');
   for (const r of routes) await deleteRoute(db, r.id);
   const runs = await db.getAllAsync<{ id: string }>('SELECT id FROM runs WHERE is_sample = 1');
   for (const r of runs) await deleteRun(db, r.id);
+  // kept while a race of yours against him is
+  const friend = (await listFriends(db)).find((f) => f.sentKey === sentKeyFor(SAMPLE_FRIEND));
+  if (friend) await deleteFriendIfUnused(db, friend.id);
 }
 
 export async function hasSampleData(db: SqlDb): Promise<boolean> {

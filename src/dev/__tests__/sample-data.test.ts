@@ -1,15 +1,19 @@
 /** @jest-environment node */
 /// <reference types="node" />
-import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
-import { createActiveRun, getActiveRun, listRoutes, listRuns, type SqlDb } from '@/data';
+import { makeRoute } from '@/core';
+import { createActiveRun, getActiveRun, insertRunRecord, listFriends, listGhosts, listRoutes, listRuns, type SqlDb } from '@/data';
+import { ghostText } from '@/data/testing/ghost-fixtures';
 import { openNodeDb } from '@/data/testing/node-sqlite';
+import { recordRoute } from '@/data/testing/route-fixtures';
+import * as ghostImport from '@/state/ghost-import';
 import { RunController, type RunControllerDeps } from '@/state/run-controller';
 
-import { hasSampleData, removeSampleData, seedSampleData } from '../sample-data';
+import { SAMPLE_FRIEND, SAMPLE_ROUTE_NAME, hasSampleData, removeSampleData, sampleRouteShape, seedSampleData } from '../sample-data';
 
 const T = 1_800_000_000_000;
 const DAY = 86_400_000;
@@ -110,6 +114,75 @@ describe('sample data', () => {
     const active = await getActiveRun(db);
     expect(active?.run.id).toBe(controller.getSnapshot().runId);
     expect(active?.run.isSample).toBe(false);
+  });
+
+  it('adds Sample Runner’s ghost on the sample route, through the real import code, marked sample', async () => {
+    const planned = jest.spyOn(ghostImport, 'planImport');
+    const committed = jest.spyOn(ghostImport, 'commitImport');
+    // a route of yours where the sample route is: a sample ghost is never placed on it
+    const mine = await recordRoute(db, sampleRouteShape(), { id: 'my-recording', name: 'My Loop', startMs: T - 40 * DAY, seed: 7 });
+    const route = await seedSampleData(db, T);
+    expect(planned).toHaveBeenCalledTimes(1);
+    expect(committed).toHaveBeenCalledTimes(1);
+    const [ghost] = await listGhosts(db);
+    expect(ghost).toMatchObject({ friendName: SAMPLE_FRIEND, isSample: true, simulated: true, routeName: SAMPLE_ROUTE_NAME });
+    expect(ghost.placements.map((p) => p.routeId)).toEqual([route.id]);
+    expect(ghost.anywhere).not.toBeNull();
+    // every row of it is sample data, and none is one of your runs
+    const rows = await listRuns(db, { friends: 'only' });
+    expect(rows).toHaveLength(2);
+    expect(rows.every((r) => r.isSample && r.config.source === 'simulated')).toBe(true);
+    expect(await listRuns(db, { routeId: route.id })).toHaveLength(5);
+    expect((await listGhosts(db, { routeId: mine })).length).toBe(0);
+    expect((await listFriends(db)).map((f) => f.name)).toEqual([SAMPLE_FRIEND]);
+    planned.mockRestore();
+    committed.mockRestore();
+  });
+
+  it('Remove Sample Data deletes that friend once it has no ghosts or races', async () => {
+    await seedSampleData(db, T);
+    await removeSampleData(db);
+    expect(await listFriends(db)).toEqual([]);
+    expect(await listGhosts(db)).toEqual([]);
+    expect(await listRuns(db, { friends: 'include' })).toEqual([]);
+  });
+
+  it('Remove Sample Data keeps a friend you raced, and every other friend', async () => {
+    await seedSampleData(db, T);
+    const plan = await ghostImport.planImport(db, ghostText({ shape: makeRoute('loop', { length: 2000 }), startMs: T - 3 * DAY, seed: 9, routeName: null }), undefined, undefined, T);
+    if (plan.kind !== 'ready') throw new Error(plan.kind);
+    await ghostImport.commitImport(db, plan, { kind: 'add' });
+    const sample = (await listFriends(db)).find((f) => f.name === SAMPLE_FRIEND)!;
+    const [ghost] = await listGhosts(db, { friendId: sample.id });
+    // a simulated run of yours against the sample ghost, which isn't sample data itself
+    const home = (await listRuns(db, { friends: 'only', routeId: null })).find((r) => r.friendId === sample.id)!;
+    await insertRunRecord(
+      db,
+      {
+        ...home,
+        id: 'my-race',
+        mode: 'distance',
+        source: 'simulated',
+        isSample: false,
+        friendId: null,
+        ghostId: null,
+        config: {
+          ...home.config,
+          mode: 'distance',
+          referenceRunId: home.id,
+          opponent: 'friend',
+          friend: { ghostId: ghost.ghostId, friendId: sample.id, name: SAMPLE_FRIEND, finishSec: 600, distance: 2000, simulated: true },
+        },
+      },
+      [],
+    );
+    await removeSampleData(db);
+    expect((await listFriends(db)).map((f) => f.name).sort()).toEqual(['Sam', SAMPLE_FRIEND]);
+    expect((await listGhosts(db)).map((g) => g.friendName)).toEqual(['Sam']);
+    await db.runAsync("DELETE FROM runs WHERE id = 'my-race'");
+    // with the race gone, the next Remove takes the friend too
+    await removeSampleData(db);
+    expect((await listFriends(db)).map((f) => f.name)).toEqual(['Sam']);
   });
 
   it('a sample run left in progress by an earlier version is never resumed, and Remove clears it', async () => {

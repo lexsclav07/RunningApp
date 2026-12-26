@@ -53,6 +53,20 @@ export async function friendForSender(db: SqlDb, sender: string, now = Date.now(
   return friend;
 }
 
+/**
+ * Deletes a friend who has no ghost here and no race of yours against one, and says whether it did. A race
+ * is any run whose config names the friend (config.friend), kept with its result after the ghost goes.
+ */
+export async function deleteFriendIfUnused(db: SqlDb, id: string): Promise<boolean> {
+  const used = await db.getFirstAsync<{ used: number }>(
+    "SELECT 1 AS used FROM runs WHERE friend_id = ? OR json_extract(config_json, '$.friend.friendId') = ? LIMIT 1",
+    [id, id],
+  );
+  if (used) return false;
+  await db.runAsync('DELETE FROM friends WHERE id = ?', [id]);
+  return true;
+}
+
 /** Inserts a friend exactly as given (a restored backup), under the caller's transaction. Id and key must be new. */
 export async function insertFriendRecord(db: SqlDb, f: FriendRecord): Promise<void> {
   await db.runAsync(`INSERT INTO friends (${FRIEND_COLUMNS}) VALUES (?, ?, ?, ?)`, [f.id, f.name, f.sentKey, f.createdAt]);

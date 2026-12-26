@@ -7,6 +7,8 @@ An iPhone running app for racing your own ghost on routes you run regularly. You
 
 Afterwards you see who won and by how much, and History keeps your wins and losses on every route.
 
+You can also race a friend. Send any run as a ghost file; your friend opens it in Ghost Pace and races your ghost on their own copy of the route, or anywhere over the same distance. History keeps your record against each friend.
+
 Everything works offline. Your runs stay on the phone unless you send one as a file. There is no account, server or subscription.
 
 ## Status
@@ -32,9 +34,12 @@ Everything works offline. Your runs stay on the phone unless you send one as a f
 | Race your best or last run; race plan per kilometre; choose which cues you hear | Implemented and tested |
 | Start a run from Shortcuts, Siri or the Action button (`ghostpace://start`) | Link handling tested; **check on device** |
 | GPX and JSON backup export, restore from a backup file | Implemented; restore tested in the data layer, **file picker needs a device** |
+| Friends' ghosts: Send Ghost… shares a run as a `.ghostpace` file; opening one adds it, matched to your routes | Implemented and tested on simulated runs, hostile files included; Settings › Friends › Import Ghost… works in Expo Go. **Opening a file from Mail, Messages, AirDrop or Files needs a real build** |
+| Racing a friend's ghost on your route, or Anywhere by distance | Implemented and tested on simulated runs, crash recovery included; layout checked in the browser preview. **Check outdoors on device** |
+| Results and History against friends: "You beat Sam by 0:12", History › Friends, each friend's page | Implemented and tested; layout checked in the browser preview |
 | Apple Watch, Android | Out of scope for v1 (the engine has no UI dependencies, so they can be added later) |
 
-Automated checks: `npm test` (814 tests, including the brief's acceptance criteria 1–16), `npm run typecheck`, `npm run lint`, and `npx expo export --platform ios`, which compiles the iOS bundle.
+Automated checks: `npm test` (1,127 tests, including the brief's acceptance criteria 1–16), `npm run typecheck`, `npm run lint`, and `npx expo export --platform ios`, which compiles the iOS bundle.
 
 ## Try it on your iPhone for free (Expo Go)
 
@@ -51,7 +56,9 @@ Automated checks: `npm test` (814 tests, including the brief's acceptance criter
 
 Once it has loaded, you can leave the Wi-Fi and go for a run. Keep the app open with the screen on (it stays awake during a run).
 
-What Expo Go can't do, so test these with a real build: recording with the phone locked, the Lock Screen Live Activity, the map after a run (Expo Go draws the route outline instead), the app icon and the "Always" location prompt.
+What Expo Go can't do, so test these with a real build: recording with the phone locked, the Lock Screen Live Activity, the map after a run (Expo Go draws the route outline instead), the app icon, the "Always" location prompt, and opening a ghost file by tapping it in another app.
+
+To race a friend's ghost in Expo Go, save their `.ghostpace` file to Files, then use **Settings › Friends › Import Ghost…** and pick it. To send one of yours, open the run (History › a route › a run) and tap **Send Ghost…**.
 
 ## See it in your browser (no Mac or iPhone needed)
 
@@ -101,7 +108,9 @@ The free EAS plan allows 15 iOS builds a month, at low priority.
 
 ## Try it without running
 
-**Settings › Load Sample Data** adds a simulated 2.4 km hill loop with five simulated runs, all marked *Sample*. On the Run tab, **Try a Simulated Run** plays a live run with simulated GPS at real speed, marked *SIMULATED*. Sample runs stay on the sample route. A simulated run on one of your routes shows in its history, marked *Simulated*, with a race result, but never counts towards your best time, hill bests or record against your ghost.
+**Settings › Load Sample Data** adds a simulated 2.4 km hill loop with five simulated runs and a friend's ghost from "Sample Runner", all marked *Sample*. On the Run tab, **Try a Simulated Run** plays a live run with simulated GPS at real speed, marked *SIMULATED*. Choose Sample Runner under Friends' Ghosts, or choose Anywhere, to try both friend races. Sample runs stay on the sample route. A simulated run on one of your routes shows in its history, marked *Simulated*, with a race result, but never counts towards your best time, hill bests or record against your ghost.
+
+`docs/samples/sample-ghost.ghostpace` is a sample ghost file: a simulated 3 km out-and-back from "Sample Runner" that fits none of your routes, so opening it shows **Add as a Route** and **Race Anywhere**. It's rebuilt from the simulator with `WRITE_SAMPLE_GHOST=1 npx jest src/dev/__tests__/sample-ghost.test.ts`.
 
 ## What to test on a real iPhone
 
@@ -122,6 +131,18 @@ Things that can't be verified without the device:
 13. The Live Activity with the iPhone in Light Mode: the text should be readable.
 14. VoiceOver in Settings: every switch should be read out and changeable.
 15. Restore a large backup (hundreds of runs): it should finish and report what it added.
+
+Friends' ghosts, only on a real iPhone (a Release or TestFlight build; the development build's launcher can hold links):
+
+16. AirDrop, Messages and Mail: the file should arrive as a file card, not JSON text, and a tap should open Ghost Pace (or Quick Look with Ghost Pace in the share row).
+17. Several files at once over AirDrop: each should open in turn.
+18. Files: tapping a `.ghostpace` file should open it in Ghost Pace, and Import Ghost… should show only `.ghostpace` files.
+19. Opening a file from each of these with the app closed, open on each tab, and during a run: the run screen must never be lost.
+20. The file Ghost Pace received should be gone from its incoming folder after it is read.
+21. A friend without the app installs it through TestFlight, then opens the file.
+22. No ITMS-90737 warning when the build is uploaded.
+23. Two phones on the same route: the gap each shows should match within a few seconds.
+24. An Anywhere race outdoors with the phone locked: the cues should name the friend, and the Live Activity should read "AHEAD OF SAM".
 
 ## Start a run from Shortcuts or the Action button
 

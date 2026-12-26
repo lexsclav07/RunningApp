@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## What this is
 
-Ghost Pace: an offline iPhone running app (Expo SDK 58, React Native 0.88, TypeScript strict, Expo Router). It records a route on the first run, then compares later runs position by position against a reference run and a proportionally scaled "ghost" target. The design spec, including decisions not stated in code, is `docs/superpowers/specs/2026-10-29-route-ghost-pacing-design.md`. The implementation plan is in `docs/superpowers/plans/`.
+Ghost Pace: an offline iPhone running app (Expo SDK 58, React Native 0.88, TypeScript strict, Expo Router). It records a route on the first run, then compares later runs position by position against a reference run and a proportionally scaled "ghost" target. Friends send each other runs as `.ghostpace` files and race them on the same route or anywhere by distance. The design spec, including decisions not stated in code, is `docs/superpowers/specs/2026-10-29-route-ghost-pacing-design.md`; friend ghosts and the App Store work are in `docs/superpowers/specs/2026-12-18-friend-ghosts-and-app-store-design.md`. The implementation plans are in `docs/superpowers/plans/`.
 
 There is no Mac: iOS builds go through EAS (`eas.json`). Background GPS and the Live Activity don't run in Expo Go or on web, so features there can only be checked on a device. See README "What to test on a real iPhone".
 
@@ -34,11 +34,13 @@ The layers depend on each other in this order only: `src/core` ‚Üê `src/data` ‚Ü
   - Units: fix timestamps are epoch **ms**; every duration is **seconds**. `runSec` excludes manual pauses and, when the run has `autoPause` on (`auto-pause.ts`), detected stops; it is used for all comparisons and never goes backwards. The finish time is the route-end crossing, not the moment Finish was tapped.
   - `sim/` holds the deterministic GPS simulator used by tests and by the app's sample data.
   - The race: `gap.ts` (the live trail of the gap, thinned so drawn points stay put as the run grows, and the scale the graph and meter share), `passing.ts` (you passed the ghost or it passed you) and `race.ts` (who won).
+  - Friends' ghosts: `ghost-file.ts` writes and checks a `.ghostpace` file (every field rebuilt, hostile files refused, names cleaned by `names.ts`); `ghost-fit.ts` says whether a friend's run fits one of your routes and measures it there. "Anywhere" is session mode `'distance'` (`distance-race.ts`): progress is the distance run, raced against the friend's time at each distance, ending at his distance.
   - Finish times use `formatFinish` (nearest second) on every screen; the running clock uses `formatClock` (floored).
 - **`src/data`: SQLite.** It works through the `SqlDb` interface: expo-sqlite in the app (`expo-db.ts`), `node:sqlite` in tests (`testing/node-sqlite.ts`). Migrations are keyed to `PRAGMA user_version` in `schema.ts`; append new ones, never edit shipped ones.
   - Runs store raw fixes and markers. Summaries are derived data.
   - A route has an original `baselineRunId`, which only `replaceBaseline` changes, and a separately chosen `referenceRunId`.
-  - Backups (`backup.ts`): `exportBackup` writes every route and completed run with raw events; `parseBackup` checks a file; `importBackup` only adds missing ids, in one transaction.
+  - Backups (`backup.ts`): `exportBackup` writes every route and completed run with raw events, and the friends; `parseBackup` checks a file (versions 1 and 2); `importBackup` only adds missing ids, in one transaction.
+  - Friends (`friends.ts`, `ghosts.ts`): a `friends` table, joined by the cleaned sender name. A friend's ghost is runs rows with `source = 'friend'`: one home row with no route (the ghost page, Anywhere) and one placement row per route of yours it fits (the same-route race). They have mode `'record'`, so no race result of their own. `listRuns` leaves them out unless asked (`friends: 'only' | 'include'`), so a list of runs is always yours. A run that raced a friend keeps `config.friend` (his name and time), so its result survives the ghost.
 - **`src/state`.**
   - `RunController` owns the active run. It applies GPS batches, flushes events to SQLite every 5 s or 10 events, recovers by replay, and drives cues, keep-awake and the Live Activity. Every operation goes through one queue.
   - Each published state carries the race for the screen: `trail`, `gapScale`, `lastPass`, `targetFinishSec` and `referenceFinishSec`.
@@ -47,6 +49,7 @@ The layers depend on each other in this order only: `src/core` ‚Üê `src/data` ‚Ü
   - `pending-start.ts` hands a run waiting for its countdown from the Run tab to `live.tsx`, which counts down and then starts it in place.
   - `start-link.ts`: `ghostpace://start` links (Shortcuts, Action button). `src/app/+native-intent.tsx` catches them before navigation and leaves a request that the Run tab acts on.
   - `opponent.ts`: which earlier run a route run races (reference, best, last); it's stored as the run's `referenceRunId`.
+  - Friends' ghosts: `incoming-ghost.ts` queues files opened from other apps (`+native-intent.tsx` sends them to `/import-ghost`), `ghost-import.ts` plans an import without writing (`planImport`) and then stores it (`commitImport`), and `ghost-send.ts` builds the file of one of your runs.
 - **`src/services`: device integrations.**
   - `location-task.ts` defines the background location task at module scope. It must stay the first import of `src/app/_layout.tsx`, because iOS can relaunch the app in the background straight into that task.
   - The Live Activity uses platform files: `live-activity.ios.ts` (expo-widgets) and a no-op `live-activity.ts`.
@@ -54,7 +57,8 @@ The layers depend on each other in this order only: `src/core` ‚Üê `src/data` ‚Ü
 - **UI.**
   - `src/ui` holds the design tokens (`theme.ts`: iOS semantic colours, a green accent (as on the app icon), a red "behind" colour, the iOS type scale) and shared components.
   - The run screen (`src/app/live.tsx`) is dark by default: it wraps itself in `<ForceDark>` from the "Dark Run Screen" setting, and run components call plain `useTheme()` so they inherit it.
-  - Naming: whatever you race is "your ghost". "Reference" appears on the run screen only for the unscaled run when a target also exists. "Baseline" is only a route's original run.
+  - Naming: whatever of yours you race is "your ghost". A friend's is "Sam‚Äôs ghost" (`possessive`, with ‚Äôs), and results name him: "You beat Sam by 0:12", "Sam won by 0:06". "Reference" appears on the run screen only for the unscaled run when a target also exists. "Baseline" is only a route's original run.
+  - Races against friends never count toward your ghost record; simulated runs and simulated ghosts never count toward a friend record (`friendRecordFor`). A friend's name comes from his row now, falling back to `config.friend.name`.
   - `GapPlot` (`src/features/charts`) draws every gap graph: `live`, `report` and `mini`. Its geometry is pure, in `gap-geometry.ts`. `GapHero` and `GapMeter` (`src/features/run`) build the run screen around it, and the meter must use the plot's `PLOT_INSETS` to stay level with it.
   - `src/features/runs/race.ts` holds the race wording and the rule for the ghost record: simulated runs show a result but never count.
   - Small ahead/behind text uses `aheadText`/`behindText`, which stay readable in light mode.
@@ -65,4 +69,5 @@ The layers depend on each other in this order only: `src/core` ‚Üê `src/data` ‚Ü
 
 - Add packages with `npx expo install` (dev: `npx expo install -- --save-dev`). Keep dependencies minimal: no backend, accounts or analytics.
 - `ios/` and `android/` are generated and gitignored. Configure native behaviour in `app.json` (location background mode, permission texts, the `expo-widgets` app group).
-- Sample data and simulated runs must stay visibly labelled (`is_sample`, `source: 'simulated'`).
+- Sample data and simulated runs must stay visibly labelled (`is_sample`, `source: 'simulated'`). The sample data includes "Sample Runner"'s ghost, added through the real import; `docs/samples/sample-ghost.ghostpace` is rebuilt with `WRITE_SAMPLE_GHOST=1 npx jest src/dev/__tests__/sample-ghost.test.ts`.
+- Every `.tsx` under `src/app` is a route, tests included, so screen tests live under `src/features/*/__tests__`.

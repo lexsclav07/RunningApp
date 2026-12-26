@@ -103,15 +103,17 @@ export async function matchGhostToRoutes(
  * What a ghost file offers here, without writing anything: an error, "your own run", or the routes it
  * fits, their route to add, the Anywhere race and whether it is already here. `onProgress` is awaited
  * between routes (matchGhostToRoutes). `onParsed` gets the checked file before your routes are checked,
- * so the screen can show whose ghost it is while it waits; never for your own run.
+ * so the screen can show whose ghost it is while it waits; never for your own run. `now` is what the
+ * file's times are checked against (parseGhostFile).
  */
 export async function planImport(
   db: SqlDb,
   text: string,
   onProgress?: () => Promise<void>,
   onParsed?: (parsed: Extract<ParsedGhost, { ok: true }>) => void,
+  now = Date.now(),
 ): Promise<ImportPlan> {
-  const parsed = parseGhostFile(text);
+  const parsed = parseGhostFile(text, now);
   if (!parsed.ok) return { kind: 'error', error: parsed.error };
   const { ghost } = parsed;
   // Ghost Pace is in the sender's own share sheet, as it owns the type
@@ -140,11 +142,13 @@ export async function planImport(
  * Stores the ghost for the button tapped (one transaction, addGhost): its home row and a placement on
  * every route it fits, whichever button; "Add as a Route" also makes the route from the file's own route.
  * Returns the route to race on (null for Add and Anywhere). A ghost already here gets only what's missing.
+ * `isSample` marks every row as sample data (Load Sample Data); `now` is when it was added.
  */
 export async function commitImport(
   db: SqlDb,
   plan: Extract<ImportPlan, { kind: 'ready' }>,
   choice: ImportChoice,
+  opts: { isSample?: boolean; now?: number } = {},
 ): Promise<{ ghostId: string; routeId: string | null }> {
   const { parsed } = plan;
   if (choice.kind === 'route' && !plan.fits.some((f) => f.routeId === choice.routeId)) throw new Error('This ghost doesn’t fit that route.');
@@ -155,8 +159,9 @@ export async function commitImport(
     home: parsed.ownFit?.summary ?? parsed.recording,
     placements: plan.fits.map((f) => ({ routeId: f.routeId, summary: f.summary, finishSec: f.finishSec })),
     addRoute: choice.kind === 'addRoute' && parsed.ownFit ? { summary: parsed.ownFit.summary, finishSec: parsed.ownFit.finishSec } : null,
+    isSample: opts.isSample,
   };
-  const { ghostId, newRouteId } = await addGhost(db, addition);
+  const { ghostId, newRouteId } = await addGhost(db, addition, opts.now);
   const routeId = choice.kind === 'route' ? choice.routeId : choice.kind === 'addRoute' ? newRouteId : null;
   return { ghostId, routeId };
 }
