@@ -38,8 +38,8 @@ const own = (config: PersistedRunConfig): OwnOpponent => (config.opponent === un
 const GRAPH_HEIGHT = 180;
 /** Largest text in the splits table: four columns have to fit. */
 const TABLE_TEXT = 1.4;
-/** Longest friend's name heading the splits table, in characters: his first name, cut short past this. */
-const SPLIT_NAME_MAX = 9;
+/** Longest friend's name heading the splits table, in characters (spec §10): his first name, cut short past this. */
+const SPLIT_NAME_MAX = 8;
 
 /** Which ghost it was: "target 24:30", or without a target "25:02 reference run", without its time if that run was deleted. */
 function ghostName(config: PersistedRunConfig, racedSec: number | null): string {

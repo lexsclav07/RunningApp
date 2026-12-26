@@ -463,9 +463,13 @@ describe('RunReport: against a friend’s ghost on a route', () => {
     expect(screen.queryByText('GHOST')).toBeNull();
     expect(screen.getByLabelText('500 m: split 2:16, Sam 2:21, +00:05 overall')).toBeTruthy();
     expect(screen.getByText('Your split, Sam’s split, and your overall time ahead (+) or behind (−) at each checkpoint.')).toBeTruthy();
+    // at most 8 characters head the column (spec §10): a longer first name is cut
     mockFriends = [{ id: 'sam', name: 'Alexandra Smith', sentKey: 'sam', createdAt: 0 }];
     await report(vsSam({ raced: 12, splits: [split(0, 5, 5)] }));
-    expect(screen.getByText('ALEXANDRA')).toBeTruthy();
+    expect(screen.getByText('ALEXAND…')).toBeTruthy();
+    mockFriends = [{ id: 'sam', name: 'Benjamin Smith', sentKey: 'sam', createdAt: 0 }];
+    await report(vsSam({ raced: 12, splits: [split(0, 5, 5)] }));
+    expect(screen.getByText('BENJAMIN')).toBeTruthy();
   });
 
   it('has a place under the race graph for what the screen adds', async () => {
